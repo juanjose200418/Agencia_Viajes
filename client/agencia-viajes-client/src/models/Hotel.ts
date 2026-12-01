@@ -93,6 +93,12 @@ export class Hotel {
   @JsonProperty("deleted", Boolean, true)
   deleted?: boolean = false;
 
+  @JsonProperty("verified", Boolean, true)
+  verified?: boolean = false;
+
+  @JsonProperty("dataSource", String, true)
+  dataSource?: string = undefined;
+
   @JsonProperty("destinationId", Number, true)
   destinationId?: number = undefined;
 }

@@ -58,11 +58,13 @@
 </template>
 
 <script lang="ts" setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, onMounted } from 'vue';
 import router from '../router';
 import CachedDataService from '../services/CachedDataService';
 import { Destination } from '../models/Destination';
 import { destinationImage } from '../utils/images';
+import { storeToRefs } from 'pinia';
+import { useAuthStore } from '../stores/auth';
 
 const heroImage = 'https://picsum.photos/seed/hero-viajes/1600/600';
 const searchQuery = ref('');
@@ -71,7 +73,7 @@ const goToSearch = () => {
   router.push({ path: '/search', query: { q: searchQuery.value } });
 };
 
-const isAuthenticated = computed(() => !!localStorage.getItem('authToken'));
+const { isAuthenticated } = storeToRefs(useAuthStore());
 const destinations = ref<Destination[]>([]);
 const loadError = ref<string | null>(null);
 

@@ -2,8 +2,10 @@ import { computed, ref } from 'vue';
 
 export type Language = 'en' | 'es' | 'fr' | 'it';
 
-const stored = localStorage.getItem('language') as Language | null;
-export const language = ref<Language>(stored || 'en');
+const DEFAULT_LANGUAGE: Language = 'en';
+const SUPPORTED_LANGUAGES: readonly Language[] = ['en', 'es', 'fr', 'it'];
+
+export const language = ref<Language>(readStoredLanguage());
 
 export const languageItems = [
   { title: 'EN', value: 'en' },
@@ -28,11 +30,22 @@ const messages: Record<Language, Record<string, string>> = {
 };
 
 export function setLanguage(value: Language) {
+  if (!isLanguage(value)) return;
+
   language.value = value;
   localStorage.setItem('language', value);
 }
 
 export function useI18n() {
-  const t = computed(() => (key: string) => messages[language.value][key] || messages.en[key] || key);
+  const t = computed(() => (key: string) => messages[language.value]?.[key] || messages[DEFAULT_LANGUAGE][key] || key);
   return { language, languageItems, setLanguage, t };
+}
+
+function readStoredLanguage(): Language {
+  const stored = localStorage.getItem('language');
+  return isLanguage(stored) ? stored : DEFAULT_LANGUAGE;
+}
+
+function isLanguage(value: unknown): value is Language {
+  return typeof value === 'string' && SUPPORTED_LANGUAGES.includes(value as Language);
 }

@@ -139,48 +139,16 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
+import { storeToRefs } from 'pinia';
 import router from '../router';
-import { User } from '../models/User';
 import { useI18n } from '../i18n';
+import { useAuthStore } from '../stores/auth';
 
 const mobileMenu = ref(false);
-const currentUser = ref<User | null>(readStoredUser());
+const auth = useAuthStore();
+const { user: currentUser, isAuthenticated, isAdmin, isSuperAdmin } = storeToRefs(auth);
 const { language, languageItems, setLanguage, t } = useI18n();
-
-const isAuthenticated = computed(() => !!localStorage.getItem('authToken') && !!currentUser.value);
-
-function readStoredUser(): User | null {
-  const raw = localStorage.getItem('user');
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as User;
-  } catch {
-    return null;
-  }
-}
-
-function refreshCurrentUser() {
-  currentUser.value = readStoredUser();
-}
-
-onMounted(() => {
-  refreshCurrentUser();
-  window.addEventListener('auth-changed', refreshCurrentUser);
-  window.addEventListener('storage', refreshCurrentUser);
-});
-
-onBeforeUnmount(() => {
-  window.removeEventListener('auth-changed', refreshCurrentUser);
-  window.removeEventListener('storage', refreshCurrentUser);
-});
-
-const isAdmin = computed(() => {
-  const role = currentUser.value?.role;
-  return role === 'ADMIN' || role === 'SUPER_ADMIN';
-});
-
-const isSuperAdmin = computed(() => currentUser.value?.role === 'SUPER_ADMIN');
 const displayName = computed(() => currentUser.value?.firstname?.trim() || currentUser.value?.email || 'Cuenta');
 const accountLabel = computed(() => (isAuthenticated.value ? displayName.value : 'Cuenta'));
 const drawerTitle = computed(() => (isAuthenticated.value ? `${t.value('hello')}, ${displayName.value}` : 'EncuentraTuChollo.com'));
@@ -198,11 +166,8 @@ const goToAdmin = () => router.push('/admin');
 const goToSuperAdmin = () => router.push('/superadmin');
 
 const logout = () => {
-  localStorage.removeItem('authToken');
-  localStorage.removeItem('user');
-  refreshCurrentUser();
-  window.dispatchEvent(new Event('auth-changed'));
-  router.push('/');
+  auth.clearSession();
+  router.replace('/');
 };
 
 const goToAboutUs = () => router.push('/');

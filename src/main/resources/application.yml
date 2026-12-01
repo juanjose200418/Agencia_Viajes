@@ -20,21 +20,58 @@ spring:
 
   ai:
     openai:
-      api-key: ${OPENAI_API_KEY:}
+      api-key: ${OPENAI_API_KEY:not-configured}
       chat:
         options:
-          model: "gpt-4o-mini"
+          model: ${OPENAI_MODEL:gpt-4o-mini}
           temperature: 0
-          max-tokens: 1000
-          top-p: 1.0
-          presence-penalty: 0.0
-          frequency-penalty: 0.0
-        embedding:
-          options:
-            model: "text-embedding-ada-002"
+          max-tokens: ${OPENAI_MAX_TOKENS:500}
+    mcp:
+      server:
+        name: travel-agency-mcp-server
+        version: 1.0.0
+        type: SYNC
+        protocol: STREAMABLE
+        tool-callback-converter: false
+        annotation-scanner:
+          enabled: true
+        streamable-http:
+          mcp-endpoint: /mcp
+      client:
+        name: travel-agency-mcp-client
+        version: 1.0.0
+        type: SYNC
+        initialized: false
+        toolcallback:
+          enabled: true
+        streamable-http:
+          connections:
+            local:
+              url: ${MCP_SERVER_URL:http://localhost:8080}
+              endpoint: /mcp
 
 jwt:
   secret: ${JWT_SECRET:}
+  expiration-millis: ${JWT_EXPIRATION_MILLIS:86400000}
+
+recommendations:
+  ai-enabled: ${RECOMMENDATIONS_AI_ENABLED:true}
+  agent:
+    max-tool-rounds: ${RECOMMENDATIONS_MAX_TOOL_ROUNDS:6}
+    max-tool-executions: ${RECOMMENDATIONS_MAX_TOOL_EXECUTIONS:6}
+
+hotels:
+  live-search-enabled: ${HOTEL_LIVE_SEARCH_ENABLED:false}
+  providers:
+    booking:
+      enabled: ${BOOKING_DEMAND_ENABLED:false}
+      api-key: ${BOOKING_DEMAND_API_KEY:}
+      affiliate-id: ${BOOKING_DEMAND_AFFILIATE_ID:}
+      base-url: ${BOOKING_DEMAND_BASE_URL:https://demandapi-sandbox.booking.com/3.2}
+      destination-ids: ${BOOKING_DEMAND_DESTINATION_IDS:}
+      booker-country: ${BOOKING_DEMAND_BOOKER_COUNTRY:es}
+  connect-timeout-seconds: ${HOTEL_PROVIDER_CONNECT_TIMEOUT_SECONDS:3}
+  read-timeout-seconds: ${HOTEL_PROVIDER_READ_TIMEOUT_SECONDS:10}
 
 cors:
   allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
@@ -45,6 +82,7 @@ file:
     max-image-size-bytes: ${FILE_STORAGE_MAX_IMAGE_SIZE_BYTES:5242880}
 
 server:
+  port: ${SERVER_PORT:8080}
   forward-headers-strategy: framework
   compression:
     enabled: true
@@ -62,5 +100,4 @@ springdoc:
 
 logging:
   level:
-    org.springframework.ai: INFO
     com.example: INFO

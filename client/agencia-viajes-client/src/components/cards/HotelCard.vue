@@ -8,6 +8,9 @@
       <v-chip v-if="hotel.rating" color="accent" size="small" class="rating-chip">
         <v-icon icon="mdi-star" size="small" /> {{ formatRating(hotel.rating) }}
       </v-chip>
+      <v-chip v-if="offer" :color="offer.live ? 'success' : 'warning'" size="small" class="provider-chip">
+        {{ offer.live ? offer.provider : 'Catálogo verificado' }}
+      </v-chip>
     </v-img>
     <v-card-title class="font-weight-bold pb-0">{{ hotel.name }}</v-card-title>
     <v-card-subtitle v-if="hotel.location">
@@ -16,8 +19,20 @@
     <v-card-text>
       <p class="text-body-2 text-medium-emphasis description">{{ shortDescription }}</p>
       <p class="mb-1">
-        <span class="text-h6 font-weight-bold text-primary">{{ formatPrice(hotel.pricePerNight) }}</span>
-        <span class="text-caption text-medium-emphasis"> / noche</span>
+        <span class="text-h6 font-weight-bold text-primary">{{ displayNightlyPrice }}</span>
+        <span class="text-caption text-medium-emphasis">
+          / noche<span v-if="offer && offer.rooms > 1"> para {{ offer.rooms }} habitaciones</span>
+        </span>
+      </p>
+      <p v-if="offer?.totalPrice" class="text-caption text-medium-emphasis mb-2">
+        {{ offer.live ? 'Total indicado por el proveedor' : 'Total estimado' }}:
+        {{ formatMoney(offer.totalPrice.amount, offer.totalPrice.currency) }}
+      </p>
+      <p v-if="offer && offer.available == null" class="text-caption text-warning mb-2">
+        Disponibilidad no verificada
+      </p>
+      <p v-else-if="offer?.available === false" class="text-caption text-error mb-2">
+        No disponible para estas fechas
       </p>
       <div class="mt-1">
         <v-chip v-if="hotel.freeWifi" size="x-small" class="mr-1 mb-1">WiFi</v-chip>
@@ -33,9 +48,10 @@
         color="secondary"
         variant="tonal"
         prepend-icon="mdi-open-in-new"
+        :disabled="offer?.available === false"
         @click.stop="openAccess"
       >
-        Acceder
+        {{ offer?.live ? `Reservar en ${offer.provider}` : offer ? 'Más información' : 'Acceder' }}
       </v-btn>
     </v-card-actions>
   </v-card>
@@ -46,9 +62,11 @@ import { Hotel } from '../../models/Hotel';
 import { hotelImage, formatPrice, formatRating } from '../../utils/images';
 import { useRouter } from 'vue-router';
 import { computed } from 'vue';
+import type { HotelOffer } from '../../models/HotelSearch';
 
 const props = defineProps<{
   hotel: Hotel;
+  offer?: HotelOffer;
 }>();
 
 defineEmits<{
@@ -64,7 +82,14 @@ function openAccess() {
     router.push(url);
     return;
   }
-  window.open(url, '_blank', 'noopener,noreferrer');
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'https:') {
+      window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+    }
+  } catch {
+    // Ignore invalid or unsafe provider URLs.
+  }
 }
 
 const shortDescription = computed(() => {
@@ -77,6 +102,19 @@ const hotelAlt = computed(() => {
   const location = props.hotel.location;
   return location ? `Imagen de ${name} en ${location}` : `Imagen de ${name}`;
 });
+
+const displayNightlyPrice = computed(() => {
+  const price = props.offer?.pricePerNight;
+  return price ? formatMoney(price.amount, price.currency) : formatPrice(props.hotel.pricePerNight);
+});
+
+function formatMoney(amount: number, currency: string): string {
+  return new Intl.NumberFormat('es-ES', {
+    style: 'currency',
+    currency,
+    maximumFractionDigits: 2,
+  }).format(amount);
+}
 </script>
 
 <style scoped>
@@ -122,6 +160,13 @@ const hotelAlt = computed(() => {
   position: absolute;
   top: 12px;
   right: 12px;
+  z-index: 1;
+}
+
+.provider-chip {
+  position: absolute;
+  top: 12px;
+  left: 12px;
   z-index: 1;
 }
 

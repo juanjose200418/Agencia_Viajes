@@ -1,4 +1,5 @@
 import org.springframework.boot.gradle.tasks.run.BootRun
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
 	id("org.springframework.boot") version "3.4.1"
@@ -12,40 +13,21 @@ group = "com.example"
 version = "0.0.1-SNAPSHOT"
 
 java {
-	toolchain {
-		languageVersion = JavaLanguageVersion.of(17)
-	}
+	sourceCompatibility = JavaVersion.VERSION_21
+	targetCompatibility = JavaVersion.VERSION_21
 }
 
 repositories {
 	mavenCentral()
+}
 
-	// Spring Snapshots
-	maven {
-		url = uri("https://repo.spring.io/snapshot")
-		mavenContent {
-			snapshotsOnly()
-		}
-	}
-
-	// Spring Milestones
-	maven {
-		url = uri("https://repo.spring.io/milestone")
-		mavenContent {
-			releasesOnly()
-		}
+dependencyManagement {
+	imports {
+		mavenBom("org.springframework.ai:spring-ai-bom:1.1.8")
 	}
 }
 
 dependencies {
-	// BOM de Spring AI
-	implementation(platform("org.springframework.ai:spring-ai-bom:1.0.0"))
-
-	// Starter de Spring AI para OpenAI
-	implementation("org.springframework.ai:spring-ai-openai")
-	//implementation("com.theokanning.openai-gpt3-java:client:0.11.1")
-
-
 	// Swagger 2 con Springfox
 	implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.7.0")
 
@@ -58,6 +40,9 @@ dependencies {
 	implementation("org.springframework.boot:spring-boot-starter-data-jpa")
 	implementation("org.springframework.boot:spring-boot-starter-security")
 	implementation("org.springframework.boot:spring-boot-starter-web")
+	implementation("org.springframework.ai:spring-ai-starter-model-openai")
+	implementation("org.springframework.ai:spring-ai-starter-mcp-server-webmvc")
+	implementation("org.springframework.ai:spring-ai-starter-mcp-client")
 	developmentOnly("org.springframework.boot:spring-boot-devtools")
 	testImplementation("org.springframework.boot:spring-boot-starter-test")
 	testImplementation("org.springframework.security:spring-security-test")
@@ -81,15 +66,12 @@ dependencies {
 	// Validations
 	implementation("org.hibernate.validator:hibernate-validator:8.0.0.Final")
 
-	//Test
-	implementation("org.springframework.boot:spring-boot-starter")
-	implementation("org.jetbrains.kotlin:kotlin-reflect")
-	implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8")
-	testImplementation("org.springframework.boot:spring-boot-starter-test")
 }
 
 kotlin {
 	compilerOptions {
+		jvmTarget.set(JvmTarget.JVM_21)
+		javaParameters.set(true)
 		freeCompilerArgs.addAll("-Xjsr305=strict")
 	}
 }

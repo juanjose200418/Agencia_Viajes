@@ -48,17 +48,16 @@ class UserServiceTest {
 
     @Test
     fun `create rejects duplicated username`() {
-        val request = User(
+        val request = RegisterRequest(
             firstname = "super",
             email = "new-user@example.com",
             pass = "Password123!",
-            role = Role.USER,
         )
 
         `when`(userRepository.existsByEmail("new-user@example.com")).thenReturn(false)
         `when`(userRepository.existsByFirstnameIgnoreCaseAndDeleted("super", false)).thenReturn(true)
 
-        assertThatThrownBy { userService.create(request) }
+        assertThatThrownBy { userService.register(request) }
             .isInstanceOf(IllegalArgumentException::class.java)
             .hasMessage("Nombre de usuario ya está en uso")
 
@@ -67,14 +66,13 @@ class UserServiceTest {
 
     @Test
     fun `create normalizes user data and encodes password`() {
-        val request = User(
+        val request = RegisterRequest(
             firstname = "  demoUser  ",
             lastname = "  Portfolio  ",
             email = "  demo@example.com  ",
             pass = "Password123!",
             phone = "  +34 600 000 000  ",
             address = "  Madrid  ",
-            role = Role.USER,
         )
 
         `when`(userRepository.existsByEmail("demo@example.com")).thenReturn(false)
@@ -82,7 +80,7 @@ class UserServiceTest {
         `when`(passwordEncoder.encode("Password123!")).thenReturn("encoded-password")
         `when`(userRepository.save(ArgumentMatchers.any(User::class.java))).thenAnswer { it.arguments.first() }
 
-        userService.create(request)
+        userService.register(request)
 
         val captor = ArgumentCaptor.forClass(User::class.java)
         verify(userRepository).save(captor.capture())

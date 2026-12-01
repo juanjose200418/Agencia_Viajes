@@ -12,7 +12,8 @@ import javax.crypto.SecretKey
 
 @Service
 class JwtService(
-    @Value("\${jwt.secret}") private val secret: String
+    @Value("\${jwt.secret}") private val secret: String,
+    @Value("\${jwt.expiration-millis:86400000}") private val expirationMillis: Long,
 ) {
 
     init {
@@ -29,7 +30,7 @@ class JwtService(
             .setClaims(extraClaims)
             .setSubject(user.username)
             .setIssuedAt(Date())
-            .setExpiration(Date(System.currentTimeMillis() + 1000 * 60 * 24))
+            .setExpiration(Date(System.currentTimeMillis() + expirationMillis))
             .signWith(key, SignatureAlgorithm.HS256)
             .compact()
     }
@@ -46,7 +47,12 @@ class JwtService(
 
     fun isTokenValid(token: String?, userDetails: UserDetails): Boolean {
         val username = getUsernameFromToken(token)
-        return (username == userDetails.username && !isTokenExpired(token))
+        return username == userDetails.username &&
+            !isTokenExpired(token) &&
+            userDetails.isEnabled &&
+            userDetails.isAccountNonLocked &&
+            userDetails.isAccountNonExpired &&
+            userDetails.isCredentialsNonExpired
     }
 
     private fun getAllClaims(token: String?): Claims {

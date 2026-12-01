@@ -2,6 +2,7 @@ import { AxiosError } from 'axios';
 import api from './api';
 import { Hotel } from '../models/Hotel';
 import { PageResponse } from '../models/PageResponse';
+import { HotelSearchRequest, HotelSearchResponse } from '../models/HotelSearch';
 
 interface ErrorResponse {
     message: string;
@@ -75,6 +76,18 @@ class HotelService {
         } catch (error) {
             const axiosError = error as AxiosError<ErrorResponse>;
             throw new Error(`Error al obtener hoteles por destino con ID ${destinationId}: ${axiosError.response?.data?.message || axiosError.message}`);
+        }
+    }
+
+    static async search(request: HotelSearchRequest): Promise<HotelSearchResponse> {
+        try {
+            const response = await api.post<HotelSearchResponse>('/hotels/search', request);
+            return response.data;
+        } catch (error) {
+            const axiosError = error as AxiosError<ErrorResponse | string>;
+            const responseData = axiosError.response?.data;
+            const message = typeof responseData === 'string' ? responseData : responseData?.message;
+            throw new Error(`Error al buscar hoteles: ${message || axiosError.message}`);
         }
     }
 }

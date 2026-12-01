@@ -12,13 +12,17 @@ import App from './App.vue'
 import { createApp } from 'vue'
 
 import { createPinia } from 'pinia'
+import { useAuthStore } from './stores/auth'
 
 const app = createApp(App);
 
 const pinia = createPinia();
 
-app.use(pinia);
+async function bootstrap() {
+  app.use(pinia);
+  await useAuthStore(pinia).initialize();
+  registerPlugins(app);
+  app.mount('#app');
+}
 
-registerPlugins(app);
-
-app.mount('#app');
+void bootstrap();

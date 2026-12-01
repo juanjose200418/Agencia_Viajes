@@ -1,33 +1,40 @@
 import axios from 'axios';
 import { API_URL } from '../config/Config';
+import { useAuthStore } from '../stores/auth';
 
 const api = axios.create({
   baseURL: API_URL,
 });
 
+function isPublicAuthRequest(url?: string): boolean {
+  const path = url?.split('?')[0];
+  return path === '/auth/login' || path === '/auth/register';
+}
+
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('authToken');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+  if (!isPublicAuthRequest(config.url)) {
+    const token = useAuthStore().token;
+    if (token) config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
 
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
-    const token = localStorage.getItem('authToken');
-    const sessionExpired = error.response?.status === 401 || (error.response?.status === 403 && token && !error.response?.data);
-    if (sessionExpired) {
-      localStorage.removeItem('authToken');
-      localStorage.removeItem('user');
-      sessionStorage.setItem('authMessage', 'Tu sesión ha caducado. Inicia sesión de nuevo.');
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login';
+  async (error) => {
+    const status = error.response?.status;
+    const sentAuthorization = error.config?.headers?.Authorization;
+    if (status === 401 && sentAuthorization && !isPublicAuthRequest(error.config?.url)) {
+      const auth = useAuthStore();
+      if (sentAuthorization === `Bearer ${auth.token}`) {
+        auth.clearSession();
+        sessionStorage.setItem('authMessage', 'Tu sesión ha caducado. Inicia sesión de nuevo.');
+        const { default: router } = await import('../router');
+        if (router.currentRoute.value.path !== '/login') await router.replace('/login');
       }
     }
     return Promise.reject(error);
-  }
+  },
 );
 
 export default api;

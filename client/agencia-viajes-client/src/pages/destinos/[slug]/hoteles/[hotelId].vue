@@ -182,6 +182,7 @@ import {
 import FlightCard from '../../../../components/cards/FlightCard.vue';
 import TripSummary from '../../../../components/trip/TripSummary.vue';
 import { absoluteUrl, canonicalUrl, setSeo } from '../../../../utils/seo';
+import { safeInternalOrigin } from '../../../../utils/navigation';
 
 const route = useRoute();
 const router = useRouter();
@@ -343,7 +344,7 @@ function truncate(value: string, maxLength: number) {
   return value.length > maxLength ? `${value.slice(0, maxLength - 3)}...` : value;
 }
 
-const goBack = () => router.push(`/destinos/${slug.value}/hoteles`);
+const goBack = () => router.push(safeInternalOrigin(route.query.from) ?? `/destinos/${slug.value}/hoteles`);
 
 function openAccess() {
   const url = hotel.value?.externalUrl;

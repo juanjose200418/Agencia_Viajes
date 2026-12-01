@@ -5,9 +5,17 @@ import org.springframework.http.ResponseEntity
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.web.bind.annotation.ControllerAdvice
 import org.springframework.web.bind.annotation.ExceptionHandler
+import java.time.Instant
 
 @ControllerAdvice
 class ExceptionHandler {
+
+    data class ApiError(val message: String, val code: String, val retryable: Boolean, val timestamp: Instant = Instant.now())
+
+    @ExceptionHandler(AiSearchUnavailableException::class)
+    fun handleAiSearchUnavailable(ex: AiSearchUnavailableException): ResponseEntity<ApiError> {
+        return ResponseEntity(ApiError(requireNotNull(ex.message), ex.reasonCode, true), HttpStatus.SERVICE_UNAVAILABLE)
+    }
 
     @ExceptionHandler(ResourceNotFoundException::class)
     fun handleResourceNotFoundException(ex: ResourceNotFoundException): ResponseEntity<String> {

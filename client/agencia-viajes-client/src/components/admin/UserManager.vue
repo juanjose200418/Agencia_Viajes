@@ -167,6 +167,7 @@ import { useDisplay } from 'vuetify';
 import UserService from '../../services/UserService';
 import { User } from '../../models/User';
 import { Role } from '../../models/Role';
+import { useAuthStore } from '../../stores/auth';
 import AdminFilterToolbar from './AdminFilterToolbar.vue';
 
 const props = defineProps<{
@@ -196,15 +197,7 @@ const totalPages = ref(0);
 const totalElements = ref(0);
 const { smAndDown } = useDisplay();
 const mobile = computed(() => smAndDown.value);
-const currentUser = computed<User | null>(() => {
-  const raw = localStorage.getItem('user');
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as User;
-  } catch {
-    return null;
-  }
-});
+const currentUser = computed(() => useAuthStore().user);
 
 const roles = computed(() =>
   props.canAssignSuperAdmin ? [Role.USER, Role.ADMIN, Role.SUPER_ADMIN] : [Role.USER],

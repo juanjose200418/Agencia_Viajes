@@ -1,168 +1,121 @@
 package com.example.service
 
 import com.example.model.Destination
+import com.example.model.RecommendationMode
 import com.example.model.RecommendationSearchResponse
+import com.example.model.SearchIntent
+import com.example.model.TravelComparison
+import com.example.model.hotel.HotelOffer
+import com.example.model.hotel.HotelSearchItem
+import com.example.model.hotel.HotelSearchMode
+import com.example.model.hotel.Money
 import com.example.repository.DestinationRepository
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.springframework.beans.factory.annotation.Value
-import org.springframework.http.HttpHeaders
-import org.springframework.http.MediaType
 import org.springframework.stereotype.Service
-import org.springframework.web.client.RestClient
 import java.time.Duration
 import java.time.Instant
+import java.math.BigDecimal
 import java.util.concurrent.ConcurrentHashMap
 
 @Service
 class RecommendationService(
-    private val destinationRepository: DestinationRepository
+    private val destinationRepository: DestinationRepository,
+    private val localRecommendationEngine: LocalRecommendationEngine,
+    private val hotelService: HotelService? = null,
+    private val travelAgent: TravelAgent? = null,
+    @Value("\${spring.ai.openai.api-key:}") private val openAiApiKey: String = "",
+    @Value("\${recommendations.ai-enabled:true}") private val aiEnabled: Boolean = true,
 ) {
-
-    @Value("\${OPENAI_API_KEY}")
-    lateinit var openAiApiKey: String
-
-    private val objectMapper = jacksonObjectMapper()
-
-    // RestClient síncrono para llamar a OpenAI
-    private val restClient: RestClient by lazy {
-        RestClient.builder()
-            .baseUrl("https://api.openai.com/v1")
-            .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer $openAiApiKey")
-            .defaultHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
-            .build()
-    }
-
-    // Caché simple: userQuery -> Pair(respuesta, timestamp)
-    private val cache = ConcurrentHashMap<String, Pair<String, Instant>>()
+    private val responseCache = ConcurrentHashMap<String, Pair<RecommendationSearchResponse, Instant>>()
     private val cacheDuration = Duration.ofMinutes(5)
+    private val maximumCacheEntries = 200
+
     @Volatile
     private var destinationsCache: Pair<List<Destination>, Instant>? = null
 
     fun getDestinationRecommendations(userQuery: String): String {
-        // 1️⃣ Revisar caché
-        cache[userQuery]?.let { (cachedResponse, timestamp) ->
-            if (Instant.now().isBefore(timestamp.plus(cacheDuration))) {
-                return cachedResponse
-            } else {
-                cache.remove(userQuery) // Expiró la caché
-            }
-        }
-
-        // 2️⃣ Obtener destinos desde la base de datos
-        val destinations: List<Destination> = getActiveDestinations()
-        if (destinations.isEmpty()) return "No hay destinos disponibles"
-
-        // 3️⃣ Serializar destinos a JSON
-        val destinationsJson = objectMapper.writeValueAsString(destinations)
-
-        // 4️⃣ Construir prompt para OpenAI
-        val prompt = """
-            Eres un asistente de viajes.
-            Estos son los destinos disponibles (formato JSON):
-            $destinationsJson
-
-            Preferencia del usuario: "$userQuery"
-            Recomienda 3 destinos y explica por qué en español.
-        """.trimIndent()
-
-        // 5️⃣ Llamar a OpenAI y guardar en caché
-        val responseMessage = callOpenAi(prompt)
-        cache[userQuery] = Pair(responseMessage, Instant.now())
-        return responseMessage
+        val response = searchDestinations(userQuery)
+        val names = response.destinations.mapNotNull { it.name }
+        return if (names.isEmpty()) response.explanation else "${response.explanation} ${names.joinToString(prefix = "Destinos: ", postfix = ".")}"
     }
 
-    /**
-     * Búsqueda inteligente: pide a OpenAI que seleccione los destinos más
-     * adecuados para la consulta y devuelve SOLO destinos reales de la base
-     * de datos (para evitar alucinaciones) junto con una explicación en español.
-     */
     fun searchDestinations(userQuery: String): RecommendationSearchResponse {
-        val queryKey = "search:$userQuery"
-        cache[queryKey]?.let { (cachedJson, timestamp) ->
-            if (Instant.now().isBefore(timestamp.plus(cacheDuration))) {
-                parseSearchResponse(cachedJson)?.let { return it }
-            } else {
-                cache.remove(queryKey)
-            }
+        require(userQuery.isNotBlank()) { "Escribe una consulta para utilizar la búsqueda con IA" }
+        require(userQuery.length <= 500) { "La búsqueda no puede superar 500 caracteres" }
+        if (!aiEnabled) throw com.example.shared.exception.AiSearchUnavailableException("AI_DISABLED")
+        if (openAiApiKey.isBlank() || openAiApiKey == "not-configured") {
+            throw com.example.shared.exception.AiSearchUnavailableException("OPENAI_NOT_CONFIGURED")
+        }
+        val normalizedQuery = userQuery.trim().lowercase()
+        val cacheKey = "ai-search:$normalizedQuery"
+        responseCache[cacheKey]?.let { (cached, timestamp) ->
+            if (Instant.now().isBefore(timestamp.plus(cacheDuration))) return cached
+            responseCache.remove(cacheKey)
         }
 
         val destinations = getActiveDestinations()
-        val empty = RecommendationSearchResponse(emptyList(), "No hay destinos disponibles")
+        val selection = (travelAgent ?: throw com.example.shared.exception.AiSearchUnavailableException("AI_AGENT_UNAVAILABLE"))
+            .selectDestinations(userQuery)
+        val intent = runCatching { SearchIntent.valueOf(selection.intent) }
+            .getOrElse { throw com.example.shared.exception.AiSearchUnavailableException("INVALID_AI_RESPONSE", it) }
+        val byDestinationId = destinations.mapNotNull { destination -> destination.id?.let { it to destination } }.toMap()
+        val selectedDestinations = selection.destinationIds.mapNotNull(byDestinationId::get).distinctBy { it.id }.take(5)
+        val verifiedHotels = hotelService?.getAll().orEmpty().filter { it.verified == true }
+        val byHotelId = verifiedHotels.mapNotNull { hotel -> hotel.id?.let { it to hotel } }.toMap()
+        val selectedHotels = selection.hotelIds.mapNotNull(byHotelId::get).distinctBy { it.id }.take(10).map(::toSearchItem)
 
-        // Si no hay búsqueda, devolvemos todos los destinos como fallback local
-        if (userQuery.isBlank()) {
-            return RecommendationSearchResponse(destinations, "Mostrando todos los destinos disponibles.")
+        if (intent in setOf(SearchIntent.DESTINATIONS, SearchIntent.MIXED) && selectedDestinations.isEmpty()) {
+            throw com.example.shared.exception.AiSearchUnavailableException("AI_RETURNED_NO_VERIFIED_DESTINATIONS")
         }
-
-        val catalog = destinations.map { dest ->
-            mapOf(
-                "name" to (dest.name ?: ""),
-                "country" to (dest.country ?: ""),
-                "pointsOfInterest" to dest.pointsOfInterest,
-                "averageCost" to (dest.averageCost ?: 0)
-            )
+        val hotelRequested = intent in setOf(SearchIntent.HOTELS, SearchIntent.MIXED) || (intent == SearchIntent.COMPARISON && selection.hotelIds.isNotEmpty())
+        val limitations = buildList {
+            if (hotelRequested && selectedHotels.isEmpty()) add("No hay alojamientos verificados disponibles para esta consulta. No se muestran los registros sin procedencia comprobable del catálogo.")
+            if (selectedHotels.isNotEmpty()) add("La información procede de registros verificados de PostgreSQL, pero precio y disponibilidad solo se confirman mediante una oferta live para fechas concretas.")
         }
-        val catalogJson = objectMapper.writeValueAsString(catalog)
-
-        val prompt = """
-            Eres un buscador de viajes.
-            El usuario busca destinos con esta consulta: "$userQuery"
-            Catálogo disponible de destinos (JSON):
-            $catalogJson
-
-            Responde ÚNICAMENTE con JSON válido (sin markdown) con esta forma exacta:
-            {"destinations": ["NombreDestino1", "NombreDestino2", ...], "explanation": "Explicación breve en español de por qué se recomiendan."}
-            Reglas:
-            - Elige como máximo 5 destinos del catálogo que mejor encajen con la consulta.
-            - Usa EXACTAMENTE el valor del campo "name" de cada destino.
-            - Si ningún destino encaja bien, devuelve destinations vacío y una explicación útil.
-            - La explicación debe ser de 1 a 3 frases en español.
-        """.trimIndent()
-
-        try {
-            val raw = callOpenAi(prompt)
-            cache[queryKey] = Pair(raw, Instant.now())
-            return parseSearchResponse(raw, destinations) ?: empty
-        } catch (e: Exception) {
-            // Fallback local: filtrado por coincidencia en nombre/país/atracciones
-            return localSearch(userQuery, destinations)
-        }
+        val comparison = if (intent == SearchIntent.COMPARISON) TravelComparison(
+            type = if (selectedHotels.isNotEmpty()) "HOTELS" else "DESTINATIONS",
+            summary = selection.explanation,
+            itemIds = if (selectedHotels.isNotEmpty()) selectedHotels.map { it.id } else selectedDestinations.mapNotNull { it.id?.toString() },
+        ) else null
+        val response = RecommendationSearchResponse(
+            destinations = selectedDestinations,
+            hotels = selectedHotels,
+            explanation = selection.explanation.ifBlank { "La búsqueda fue evaluada por OpenAI utilizando exclusivamente evidencia obtenida mediante MCP." },
+            mode = RecommendationMode.AI,
+            intent = intent,
+            detectedFilters = selection.detectedFilters,
+            reasonsByDestination = selectedDestinations.associate { localRecommendationEngine.keyFor(it) to selection.explanation },
+            reasonsByHotel = selectedHotels.associate { it.id to selection.explanation },
+            comparison = comparison,
+            limitations = limitations,
+        )
+        cache(cacheKey, response)
+        return response
     }
 
-    private fun parseSearchResponse(raw: String, allDestinations: List<Destination> = getActiveDestinations()): RecommendationSearchResponse? {
-        return try {
-            val json = extractJson(raw)
-            val root = objectMapper.readTree(json)
-            val names = root.path("destinations").mapNotNull { it.asText() }
-            val explanation = root.path("explanation").asText("")
-            val byName = allDestinations.associateBy { (it.name ?: "").trim().lowercase() }
-            val matched = names.mapNotNull { n ->
-                byName[n.trim().lowercase()]
-            }.distinctBy { it.id }.take(5)
-            RecommendationSearchResponse(matched, explanation)
-        } catch (e: Exception) {
-            null
+    private fun toSearchItem(hotel: com.example.model.Hotel): HotelSearchItem {
+        val amenities = buildList {
+            if (hotel.freeWifi == true) add("WiFi"); if (hotel.breakfastIncluded == true) add("Desayuno"); if (hotel.pool == true) add("Piscina")
+            if (hotel.parking == true) add("Parking"); if (hotel.gym == true) add("Gimnasio"); if (hotel.spa == true) add("Spa"); if (hotel.restaurant == true) add("Restaurante")
         }
+        return HotelSearchItem(
+            id = "catalog-${hotel.id}", localHotelId = hotel.id, name = hotel.name.orEmpty(), location = hotel.location,
+            address = hotel.address, description = hotel.description, rating = hotel.rating,
+            photos = listOfNotNull(hotel.imageUrl?.takeIf(String::isNotBlank)), amenities = amenities,
+            offers = emptyList(),
+            destinationId = hotel.destinationId,
+        )
     }
 
-    private fun extractJson(raw: String): String {
-        val start = raw.indexOf('{')
-        val end = raw.lastIndexOf('}')
-        return if (start >= 0 && end > start) raw.substring(start, end + 1) else raw
-    }
-
-    private fun localSearch(userQuery: String, destinations: List<Destination>): RecommendationSearchResponse {
-        val q = userQuery.lowercase().trim()
-        val words = q.split(Regex("[^a-z0-9áéíóúñü]+")).filter { it.length > 1 }
-        val scored = destinations.mapNotNull { dest ->
-            val haystack = listOf(
-                dest.name, dest.country, dest.location, dest.pointsOfInterest.joinToString(" "), dest.description
-            ).filterNotNull().joinToString(" ").lowercase()
-            val score = words.count { haystack.contains(it) }
-            if (score > 0) score to dest else null
-        }.sortedWith(compareByDescending<Pair<Int, Destination>> { it.first }.thenBy { it.second.name ?: "" })
-        val matched = scored.map { it.second }.take(5)
-        return RecommendationSearchResponse(matched, "No pude contactar con la IA; estos son los destinos que coinciden con tu búsqueda.")
+    private fun cache(key: String, response: RecommendationSearchResponse) {
+        val now = Instant.now()
+        if (responseCache.size >= maximumCacheEntries) {
+            responseCache.entries.removeIf { (_, value) -> now.isAfter(value.second.plus(cacheDuration)) }
+            if (responseCache.size >= maximumCacheEntries) {
+                responseCache.entries.minByOrNull { it.value.second }?.let { responseCache.remove(it.key) }
+            }
+        }
+        responseCache[key] = response to now
     }
 
     private fun getActiveDestinations(): List<Destination> {
@@ -170,53 +123,7 @@ class RecommendationService(
             if (Instant.now().isBefore(timestamp.plus(cacheDuration))) return cached
         }
         val fresh = destinationRepository.findAllByDeleted(false)
-        destinationsCache = Pair(fresh, Instant.now())
+        destinationsCache = fresh to Instant.now()
         return fresh
-    }
-
-    private fun callOpenAi(prompt: String): String {
-        val requestBody = mapOf(
-            "model" to "gpt-4o-mini",
-            "messages" to listOf(
-                mapOf(
-                    "role" to "user",
-                    "content" to prompt
-                )
-            ),
-            "temperature" to 0.7
-        )
-
-        var attempts = 0
-        val maxAttempts = 3
-        var responseMessage: String
-
-        while (true) {
-            try {
-                val rawBody = restClient.post()
-                    .uri("/chat/completions")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(requestBody)
-                    .retrieve()
-                    .body(Map::class.java)
-                    ?: throw IllegalStateException("Respuesta vacía de OpenAI")
-
-                @Suppress("UNCHECKED_CAST")
-                val response = rawBody as Map<String, Any?>
-
-                val choices = response["choices"] as List<*>
-                val message = (choices[0] as Map<*, *>)["message"] as Map<*, *>
-                responseMessage = message["content"].toString()
-                break
-            } catch (e: Exception) {
-                if (e.message?.contains("429") == true && attempts < maxAttempts) {
-                    attempts++
-                    Thread.sleep(1000L * attempts) // espera creciente: 1s, 2s, 3s
-                } else {
-                    throw e
-                }
-            }
-        }
-
-        return responseMessage
     }
 }

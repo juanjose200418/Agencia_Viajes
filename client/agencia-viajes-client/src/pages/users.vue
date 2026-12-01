@@ -5,22 +5,11 @@
 </template>
 
 <script lang="ts" setup>
-import { computed } from 'vue';
+import { storeToRefs } from 'pinia';
 import UserManager from '../components/admin/UserManager.vue';
-import { User } from '../models/User';
-import { Role } from '../models/Role';
+import { useAuthStore } from '../stores/auth';
 
-const currentUser = computed<User | null>(() => {
-  const raw = localStorage.getItem('user');
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as User;
-  } catch {
-    return null;
-  }
-});
-
-const isSuperAdmin = computed(() => currentUser.value?.role === Role.SUPER_ADMIN);
+const { isSuperAdmin } = storeToRefs(useAuthStore());
 </script>
 
 <style scoped>

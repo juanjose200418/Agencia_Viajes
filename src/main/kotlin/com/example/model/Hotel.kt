@@ -74,6 +74,10 @@ data class Hotel(
 
     var deleted: Boolean? = null,
 
+    var verified: Boolean? = false,
+
+    var dataSource: String? = null,
+
     @Column(name = "destination_id")
     var destinationId: Long? = null,
 ): Auditing() {

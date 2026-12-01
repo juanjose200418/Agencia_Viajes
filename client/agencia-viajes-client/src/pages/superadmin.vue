@@ -12,11 +12,13 @@
       <v-tab value="destinations">Destinos</v-tab>
       <v-tab value="hotels">Hoteles</v-tab>
       <v-tab value="users">Usuarios</v-tab>
+      <v-tab value="ai">IA y MCP</v-tab>
     </v-tabs>
 
     <DestinationManager v-if="tab === 'destinations'" />
     <HotelManager v-if="tab === 'hotels'" />
     <UserManager v-if="tab === 'users'" :can-delete-users="true" :can-assign-super-admin="true" />
+    <AiDiagnostics v-if="tab === 'ai'" />
   </div>
 </template>
 
@@ -25,6 +27,7 @@ import { ref } from 'vue';
 import DestinationManager from '../components/admin/DestinationManager.vue';
 import HotelManager from '../components/admin/HotelManager.vue';
 import UserManager from '../components/admin/UserManager.vue';
+import AiDiagnostics from '../components/admin/AiDiagnostics.vue';
 
 const tab = ref('destinations');
 </script>

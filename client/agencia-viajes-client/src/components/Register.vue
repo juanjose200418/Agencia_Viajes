@@ -115,7 +115,7 @@ const passwordRules = [
 ];
 
 const confirmPasswordRule = (v: string) => {
-  return v === confirmPassword.value || 'Las contraseñas no coinciden';
+  return v === user.value.pass || 'Las contraseñas no coinciden';
 };
 
 const passwordMismatch = computed(() => user.value.pass !== confirmPassword.value);

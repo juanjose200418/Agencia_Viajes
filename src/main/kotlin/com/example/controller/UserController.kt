@@ -64,7 +64,7 @@ class UserController {
         return userService.update(id, request)
     }
 
-    @PreAuthorize("hasAnyAuthority('ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('SUPER_ADMIN')")
     @PutMapping("/users/{id}/role")
     fun changeRole(@PathVariable id: Long, @RequestBody request: UserRoleUpdateRequest): User {
         return userService.changeRole(id, request)

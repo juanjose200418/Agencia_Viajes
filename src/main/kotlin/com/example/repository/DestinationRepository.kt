@@ -6,10 +6,12 @@ import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor
 import org.springframework.data.jpa.repository.Query
+import org.springframework.data.jpa.repository.EntityGraph
 import org.springframework.stereotype.Repository
 
 @Repository
 interface DestinationRepository : JpaRepository<Destination, Long>, JpaSpecificationExecutor<Destination> {
+    @EntityGraph(attributePaths = ["pointsOfInterest"])
     fun findAllByDeleted(deleted: Boolean): List<Destination>
     fun findAllByDeleted(deleted: Boolean, pageable: Pageable): Page<Destination>
     fun findBySlugAndDeleted(slug: String, deleted: Boolean): Destination?

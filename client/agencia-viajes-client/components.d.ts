@@ -8,6 +8,7 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AdminFilterToolbar: typeof import('./src/components/admin/AdminFilterToolbar.vue')['default']
+    AiDiagnostics: typeof import('./src/components/admin/AiDiagnostics.vue')['default']
     DestinationCard: typeof import('./src/components/cards/DestinationCard.vue')['default']
     DestinationManager: typeof import('./src/components/admin/DestinationManager.vue')['default']
     FlightCard: typeof import('./src/components/cards/FlightCard.vue')['default']

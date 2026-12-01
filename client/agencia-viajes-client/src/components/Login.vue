@@ -55,8 +55,11 @@ import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';  
 import { Credential } from '../models/Credential';
 import UserService from '../services/UserService';
+import { Role } from '../models/Role';
+import { useAuthStore } from '../stores/auth';
 
 const router = useRouter();
+const auth = useAuthStore();
 
 const credential = ref<Credential>(new Credential('', ''));
 const errorMessage = ref<string | null>(null);
@@ -93,17 +96,19 @@ const submitForm = async () => {
     const response = await UserService.login(credential.value);
     const { token, user } = response;
 
-    // Almacenar el token y los datos del usuario en localStorage
-    localStorage.setItem('authToken', token);
-    localStorage.setItem('user', JSON.stringify(user));
-    window.dispatchEvent(new Event('auth-changed'));
+    auth.setSession(token, user);
 
     // Mostrar mensaje de éxito
     successMessage.value = 'Inicio de sesión exitoso!';
     errorMessage.value = null;
     sessionMessage.value = null;
 
-    router.push('/');
+    const destination = user.role === Role.SUPER_ADMIN
+      ? '/superadmin'
+      : user.role === Role.ADMIN
+        ? '/admin'
+        : '/';
+    await router.replace(destination);
     
   } catch (error: unknown) {
     // Mostrar error

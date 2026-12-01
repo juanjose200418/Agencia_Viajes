@@ -33,6 +33,7 @@ import { Destination } from '../../../models/Destination';
 import { Hotel } from '../../../models/Hotel';
 import HotelCard from '../../../components/cards/HotelCard.vue';
 import { canonicalUrl, setSeo } from '../../../utils/seo';
+import { safeInternalOrigin } from '../../../utils/navigation';
 
 const route = useRoute();
 const router = useRouter();
@@ -106,10 +107,10 @@ function updateSeo() {
 
 const goToHotel = (hotel: Hotel) => {
   if (hotel.id != null) {
-    router.push(`/destinos/${slug.value}/hoteles/${hotel.id}`);
+    router.push({ path: `/destinos/${slug.value}/hoteles/${hotel.id}`, query: route.query.from ? { from: route.query.from } : {} });
   }
 };
-const goBack = () => router.push('/destinos');
+const goBack = () => router.push(safeInternalOrigin(route.query.from) ?? '/destinos');
 </script>
 
 <style scoped>

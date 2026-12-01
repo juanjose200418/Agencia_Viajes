@@ -18,9 +18,14 @@ spring:
   ai:
     openai:
       api-key: test-key
+    mcp:
+      server:
+        enabled: false
+      client:
+        enabled: false
 
 jwt:
-  secret: test-secret-key-for-context-loads-and-unit-tests-change-in-production
+  secret: dGVzdC1zZWNyZXQta2V5LWZvci1qd3QtdGVzdHMtMTIzNDU2
 
 file:
   storage:
@@ -28,3 +33,9 @@ file:
     max-image-size-bytes: 5242880
 
 OPENAI_API_KEY: test-key
+
+recommendations:
+  ai-enabled: false
+
+hotels:
+  live-search-enabled: false

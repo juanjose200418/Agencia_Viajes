@@ -164,18 +164,15 @@ class UserService {
     fun create(request: User): User {
         val email = required(request.email, "Email")
         val firstname = required(request.firstname, "Username")
-        val currentRole = currentRole()
-        val password = if (currentRole == null) request.pass ?: throw IllegalArgumentException("Password is required") else UUID.randomUUID().toString()
+        val currentRole = currentRole() ?: throw AccessDeniedException("Authentication is required to create users")
+        val password = UUID.randomUUID().toString()
         if (userRepository.existsByEmail(email)) {
             throw IllegalArgumentException("Email is already in use")
         }
         validateUniqueFirstname(firstname, null)
         val role = request.role ?: Role.USER
-        if (currentRole == Role.ADMIN && role == Role.SUPER_ADMIN) {
-            throw AccessDeniedException("ADMIN cannot create SUPER_ADMIN users")
-        }
-        if (currentRole == null && role != Role.USER) {
-            throw AccessDeniedException("Only authenticated admins can create privileged users")
+        if (currentRole == Role.ADMIN && role != Role.USER) {
+            throw AccessDeniedException("ADMIN can only create USER accounts")
         }
 
         val user = User(
@@ -187,11 +184,35 @@ class UserService {
             phone = request.phone?.trim().orEmpty(),
             address = request.address?.trim().orEmpty(),
             deleted = false,
-            mustChangePassword = currentRole != null,
+            mustChangePassword = true,
             blocked = false,
         )
 
         return userRepository.save(user)
+    }
+
+    fun register(request: RegisterRequest): User {
+        val email = required(request.email, "Email")
+        val firstname = required(request.firstname, "Username")
+        val password = required(request.pass, "Password")
+        if (userRepository.existsByEmail(email)) {
+            throw IllegalArgumentException("Email is already in use")
+        }
+        validateUniqueFirstname(firstname, null)
+        return userRepository.save(
+            User(
+                email = email,
+                pass = passwordEncoder.encode(password),
+                firstname = firstname,
+                lastname = request.lastname?.trim().orEmpty(),
+                role = Role.USER,
+                phone = request.phone?.trim().orEmpty(),
+                address = request.address?.trim().orEmpty(),
+                deleted = false,
+                mustChangePassword = false,
+                blocked = false,
+            )
+        )
     }
 
     fun findByEmail(email: String?): User {

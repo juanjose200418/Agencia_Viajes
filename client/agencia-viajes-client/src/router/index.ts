@@ -1,57 +1,49 @@
 import { createRouter, createWebHistory } from 'vue-router/auto';
 import { routes } from 'vue-router/auto-routes';
+import { Role } from '../models/Role';
+import { useAuthStore } from '../stores/auth';
 import { installSeo } from '../utils/seo';
+import { decideRouteAccess } from './access';
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
 });
 
-const protectedRoutes = ['/hotels', '/listHotel', '/destinations', '/destinations/:id', '/users', '/search', '/admin', '/superadmin'];
+const accessRules: Record<string, { roles?: Role[] }> = {
+  '/hotels': {},
+  '/listHotel': {},
+  '/destinations': {},
+  '/destinations/:id': {},
+  '/search': {},
+  '/users': { roles: [Role.ADMIN, Role.SUPER_ADMIN] },
+  '/admin': { roles: [Role.ADMIN, Role.SUPER_ADMIN] },
+  '/superadmin': { roles: [Role.SUPER_ADMIN] },
+};
 
-protectedRoutes.forEach(route => {
-  const routeConfig = router.getRoutes().find(r => r.path === route);
-  if (routeConfig) {
-    routeConfig.meta = { requiresAuth: true };
+router.getRoutes().forEach((route) => {
+  const rule = accessRules[route.path];
+  if (rule) {
+    route.meta.requiresAuth = true;
+    route.meta.roles = rule.roles;
   }
 });
 
-router.beforeEach((to, from, next) => {
-  const isAuthenticated = !!localStorage.getItem('authToken');
-  const role = currentRole();
+router.beforeEach(async (to) => {
+  const auth = useAuthStore();
+  await auth.initialize();
+  const requiresAuth = to.matched.some((route) => route.meta.requiresAuth === true) || to.path.startsWith('/destinos');
+  const allowedRoles = to.matched.flatMap((route) => (route.meta.roles as Role[] | undefined) ?? []);
 
-  const requiresAuth =
-    to.meta.requiresAuth === true ||
-    protectedRoutes.includes(to.path) ||
-    to.path.startsWith('/destinos');
-
-  // Verifico si la ruta requiere autenticación
-  if (requiresAuth && !isAuthenticated) {
-    next('/login'); // Redirigo a login si no está autenticado
-  } else if (to.path.startsWith('/superadmin') && role !== 'SUPER_ADMIN') {
-    next('/');
-  } else if (to.path.startsWith('/admin') && role !== 'ADMIN' && role !== 'SUPER_ADMIN') {
-    next('/');
-  } else {
-    next(); 
-  }
+  const decision = decideRouteAccess(requiresAuth, allowedRoles, auth.isAuthenticated, auth.role);
+  if (decision === 'login') return { path: '/login', query: { redirect: to.fullPath } };
+  if (decision === 'forbidden') return '/';
+  return true;
 });
 
-function currentRole(): string | undefined {
-  const raw = localStorage.getItem('user');
-  if (!raw) return undefined;
-  try {
-    return JSON.parse(raw)?.role;
-  } catch {
-    return undefined;
-  }
-}
-
-// Manejo de errores
 router.onError((err, to) => {
   if (err?.message?.includes?.('Failed to fetch dynamically imported module')) {
     if (!localStorage.getItem('vuetify:dynamic-reload')) {
-      console.log('Reloading page to fix dynamic import error');
       localStorage.setItem('vuetify:dynamic-reload', 'true');
       location.assign(to.fullPath);
     } else {
@@ -62,11 +54,7 @@ router.onError((err, to) => {
   }
 });
 
-// Limpiar localStorage al estar listo
-router.isReady().then(() => {
-  localStorage.removeItem('vuetify:dynamic-reload');
-});
-
+router.isReady().then(() => localStorage.removeItem('vuetify:dynamic-reload'));
 installSeo(router);
 
 export default router;

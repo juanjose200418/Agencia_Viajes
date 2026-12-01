@@ -2,6 +2,9 @@ package com.example.controller
 
 import com.example.model.Hotel
 import com.example.service.HotelService
+import com.example.model.hotel.HotelSearchRequest
+import com.example.model.hotel.HotelSearchResponse
+import com.example.service.hotel.HotelSearchService
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.data.domain.Page
 import org.springframework.security.access.prepost.PreAuthorize
@@ -15,7 +18,9 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 
 @RestController
-class HotelController {
+class HotelController(
+    private val hotelSearchService: HotelSearchService,
+) {
 
     @Autowired
     lateinit var hotelService: HotelService
@@ -28,6 +33,11 @@ class HotelController {
     @GetMapping("/hotels", params = ["page", "size"])
     fun getPage(@RequestParam page: Int, @RequestParam size: Int): Page<Hotel> {
         return hotelService.getPage(page, size)
+    }
+
+    @PostMapping("/hotels/search")
+    fun search(@RequestBody request: HotelSearchRequest): HotelSearchResponse {
+        return hotelSearchService.search(request)
     }
 
     @PreAuthorize("hasAnyAuthority('ADMIN', 'SUPER_ADMIN')")

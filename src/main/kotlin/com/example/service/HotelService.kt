@@ -100,6 +100,8 @@ class HotelService(
         existing.socialMedia = hotel.socialMedia ?: existing.socialMedia
         existing.languages = hotel.languages ?: existing.languages
         existing.accessibility = hotel.accessibility ?: existing.accessibility
+        existing.verified = hotel.verified
+        existing.dataSource = hotel.dataSource ?: existing.dataSource
         existing.deleted = hotel.deleted ?: existing.deleted
         existing.destinationId = hotel.destinationId ?: existing.destinationId
         return hotelRepository.save(existing)

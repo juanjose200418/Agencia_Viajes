@@ -3,7 +3,7 @@ import api from './api';
 import { RecommendationSearchResponse } from '../models/Recommendation';
 
 interface ErrorResponse {
-  message: string;
+  message?: string;
 }
 
 class RecommendationService {
@@ -14,10 +14,10 @@ class RecommendationService {
       });
       return response.data;
     } catch (error) {
-      const axiosError = error as AxiosError<ErrorResponse>;
-      throw new Error(
-        `Error en la búsqueda inteligente: ${axiosError.response?.data?.message || axiosError.message}.`,
-      );
+      const axiosError = error as AxiosError<ErrorResponse | string>;
+      const responseData = axiosError.response?.data;
+      const detail = typeof responseData === 'string' ? responseData : responseData?.message;
+      throw new Error(detail || 'No se pudo consultar el catálogo de recomendaciones.');
     }
   }
 }
