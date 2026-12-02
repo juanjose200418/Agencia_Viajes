@@ -1,0 +1,17 @@
+.git
+.github
+.gradle
+.idea
+.vscode
+.env*
+*.log
+*.tmp
+client/**/node_modules
+client/**/dist
+storage
+src/main/resources/static/storage
+videos
+build/*
+!build/libs/
+build/libs/*
+!build/libs/agencia-0.0.1-SNAPSHOT.jar

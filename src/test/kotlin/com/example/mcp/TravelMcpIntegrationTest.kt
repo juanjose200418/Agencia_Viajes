@@ -41,7 +41,7 @@ class TravelMcpIntegrationTest {
 
     @Test
     fun `streamable HTTP server lists and invokes travel tools`() {
-        `when`(destinationService.getAll()).thenReturn(
+        `when`(destinationService.getAllCatalogRecords()).thenReturn(
             listOf(
                 Destination(
                     id = 1,
@@ -76,7 +76,6 @@ class TravelMcpIntegrationTest {
                 "search_destinations",
                 "get_destination",
                 "compare_destinations",
-                "search_hotels",
                 "search_catalog_hotels",
                 "compare_hotels",
                 "list_flights",
@@ -90,17 +89,18 @@ class TravelMcpIntegrationTest {
             )
 
             assertThat(result.isError()).isNotEqualTo(true)
-            assertThat(result.structuredContent()).isNotNull
-            assertThat(result.structuredContent().toString()).contains("Barcelona")
+            assertThat(result.content().filterIsInstance<McpSchema.TextContent>().joinToString { it.text() })
+                .contains("Barcelona")
 
             val hotels = client.callTool(
                 McpSchema.CallToolRequest.builder()
                     .name("search_catalog_hotels")
-                    .arguments(mapOf("destinationId" to 1, "maximumPricePerNight" to 80))
+                    .arguments(mapOf("query" to "hotel económico", "destinationId" to 1, "maximumPricePerNight" to 80))
                     .build()
             )
             assertThat(hotels.isError()).isNotEqualTo(true)
-            assertThat(hotels.structuredContent().toString()).contains("alojamientos marcados como verificados")
+            assertThat(hotels.content().filterIsInstance<McpSchema.TextContent>().joinToString { it.text() })
+                .contains("precios del catálogo son orientativos")
         } finally {
             if (!client.closeGracefully()) client.close()
         }

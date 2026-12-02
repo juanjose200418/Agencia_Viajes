@@ -9,6 +9,8 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.times
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 
 class RecommendationServiceTest {
@@ -60,8 +62,8 @@ class RecommendationServiceTest {
                 ),
             )
         )
-        `when`(agent.selectDestinations("playa en España")).thenReturn(
-            TravelAgentSelection(destinationIds = listOf(2, 1, 999), intent = "DESTINATIONS")
+        `when`(agent.planTrip("playa en España")).thenReturn(
+            TravelAgentOutcome(TravelAgentSelection(destinationIds = listOf(2, 1, 999), intent = "DESTINATIONS"))
         )
         val service = RecommendationService(
             repository,
@@ -78,16 +80,20 @@ class RecommendationServiceTest {
     }
 
     @Test
-    fun `hotel intent returns only verified matching catalog hotels`() {
+    fun `hotel intent returns active catalog hotels without requiring verification`() {
         val repository = mock(DestinationRepository::class.java)
         val hotelService = mock(HotelService::class.java)
         val agent = mock(TravelAgent::class.java)
         `when`(repository.findAllByDeleted(false)).thenReturn(listOf(Destination(id = 1, name = "Madrid", country = "España", description = "Ciudad", deleted = false)))
-        `when`(hotelService.getAll()).thenReturn(listOf(
-            Hotel(id = 7, name = "Hotel Centro", destinationId = 1, pricePerNight = 75.0, rating = 4.2, pool = true, location = "Centro y playa", deleted = false, verified = true, dataSource = "CURATED"),
-            Hotel(id = 8, name = "Hotel Lujo", destinationId = 1, pricePerNight = 140.0, rating = 5.0, pool = true, location = "Centro", deleted = false),
-        ))
-        `when`(agent.selectDestinations("hotel con piscina por menos de 80 en Madrid")).thenReturn(TravelAgentSelection(hotelIds = listOf(7), intent = "HOTELS", explanation = "Selección MCP"))
+        `when`(hotelService.getActiveCatalogById(7)).thenReturn(
+            Hotel(id = 7, name = "Hotel Centro", destinationId = 1, pricePerNight = 75.0, rating = 4.2, pool = true, location = "Centro y playa", deleted = false, verified = false, dataSource = "POSTGRESQL")
+        )
+        `when`(agent.planTrip("hotel con piscina por menos de 80 en Madrid")).thenReturn(
+            TravelAgentOutcome(
+                TravelAgentSelection(hotelIds = listOf(7), intent = "HOTELS", explanation = "Selección MCP"),
+                reasonsByHotel = mapOf(7L to "Cumple: piscina. No cumple o no puede verificarse: precio superior al máximo."),
+            )
+        )
         val service = RecommendationService(repository, LocalRecommendationEngine(), hotelService = hotelService, travelAgent = agent, openAiApiKey = "configured", aiEnabled = true)
 
         val response = service.searchDestinations("hotel con piscina por menos de 80 en Madrid")
@@ -96,6 +102,44 @@ class RecommendationServiceTest {
         assertThat(response.hotels).extracting<String> { it.name }.containsExactly("Hotel Centro")
         assertThat(response.hotels.single().offers).isEmpty()
         assertThat(response.mode).isEqualTo(RecommendationMode.AI)
+        assertThat(response.reasonsByHotel["catalog-7"]).contains("No cumple o no puede verificarse")
+    }
+
+    @Test
+    fun `catalog hotel recommendations are cached without live offers`() {
+        val repository = mock(DestinationRepository::class.java)
+        val hotelService = mock(HotelService::class.java)
+        val agent = mock(TravelAgent::class.java)
+        val query = "Quiero visitar Barcelona y dormir en hotel del 2027-07-10 al 2027-07-15"
+        `when`(repository.findAllByDeleted(false)).thenReturn(
+            listOf(Destination(id = 1, name = "Barcelona", slug = "barcelona", country = "España", description = "Ciudad costera", deleted = false))
+        )
+        `when`(hotelService.getActiveCatalogById(7)).thenReturn(
+            Hotel(id = 7, name = "Hotel Playa", destinationId = 1, location = "Barcelona", rating = 4.4, pool = true, deleted = false, verified = false),
+        )
+        `when`(agent.planTrip(query)).thenReturn(
+            TravelAgentOutcome(
+                selection = TravelAgentSelection(
+                    destinationIds = listOf(1),
+                    hotelIds = listOf(7),
+                    intent = "MIXED",
+                    explanation = "Selección del catálogo",
+                ),
+                reasonsByHotel = mapOf(7L to "Cumple: ubicación Barcelona y piscina."),
+            )
+        )
+        val service = RecommendationService(repository, LocalRecommendationEngine(), hotelService = hotelService, travelAgent = agent, openAiApiKey = "configured", aiEnabled = true)
+
+        val first = service.searchDestinations(query)
+        val second = service.searchDestinations(query)
+
+        assertThat(first.hotels).hasSize(1)
+        assertThat(first.hotels.single().id).isEqualTo("catalog-7")
+        assertThat(first.hotels.single().offers).isEmpty()
+        assertThat(first.hotelMode).isNull()
+        assertThat(first.reasonsByHotel).containsKey("catalog-7")
+        assertThat(second).isSameAs(first)
+        verify(agent, times(1)).planTrip(query)
     }
 
     @Test
@@ -104,8 +148,10 @@ class RecommendationServiceTest {
         val hotelService = mock(HotelService::class.java)
         val agent = mock(TravelAgent::class.java)
         `when`(repository.findAllByDeleted(false)).thenReturn(listOf(Destination(id = 1, name = "Roma", slug = "roma", country = "Italia", description = "Ciudad romántica", deleted = false)))
-        `when`(hotelService.getAll()).thenReturn(listOf(Hotel(id = 9, name = "Roma Inn", destinationId = 1, deleted = false, verified = true, dataSource = "CURATED")))
-        `when`(agent.selectDestinations("Quiero visitar Roma y alojarme en un hotel económico")).thenReturn(TravelAgentSelection(destinationIds = listOf(1), hotelIds = listOf(9), intent = "MIXED", explanation = "Selección MCP"))
+        `when`(hotelService.getActiveCatalogById(9)).thenReturn(Hotel(id = 9, name = "Roma Inn", destinationId = 1, deleted = false, verified = false, dataSource = "POSTGRESQL"))
+        `when`(agent.planTrip("Quiero visitar Roma y alojarme en un hotel económico")).thenReturn(
+            TravelAgentOutcome(TravelAgentSelection(destinationIds = listOf(1), hotelIds = listOf(9), intent = "MIXED", explanation = "Selección MCP"))
+        )
         val service = RecommendationService(repository, LocalRecommendationEngine(), hotelService = hotelService, travelAgent = agent, openAiApiKey = "configured", aiEnabled = true)
 
         val response = service.searchDestinations("Quiero visitar Roma y alojarme en un hotel económico")

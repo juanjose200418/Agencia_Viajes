@@ -23,9 +23,9 @@ spring:
       api-key: ${OPENAI_API_KEY:not-configured}
       chat:
         options:
-          model: ${OPENAI_MODEL:gpt-4o-mini}
-          temperature: 0
-          max-tokens: ${OPENAI_MAX_TOKENS:500}
+          model: ${OPENAI_MODEL:gpt-5.4-mini}
+          max-completion-tokens: ${OPENAI_MAX_TOKENS:1200}
+          reasoning-effort: ${OPENAI_REASONING_EFFORT:none}
     mcp:
       server:
         name: travel-agency-mcp-server
@@ -57,7 +57,7 @@ jwt:
 recommendations:
   ai-enabled: ${RECOMMENDATIONS_AI_ENABLED:true}
   agent:
-    max-tool-rounds: ${RECOMMENDATIONS_MAX_TOOL_ROUNDS:6}
+    max-tool-rounds: ${RECOMMENDATIONS_MAX_TOOL_ROUNDS:4}
     max-tool-executions: ${RECOMMENDATIONS_MAX_TOOL_EXECUTIONS:6}
 
 hotels:

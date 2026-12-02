@@ -1,8 +1,8 @@
-FROM docker.io/library/eclipse-temurin:17-jre-alpine
+FROM docker.io/library/eclipse-temurin:21-jre-alpine
 
 ENV SERVICE_PORT=8080
 
-COPY build/libs/*.jar /app.jar
+COPY build/libs/agencia-0.0.1-SNAPSHOT.jar /app.jar
 
 EXPOSE $SERVICE_PORT
 

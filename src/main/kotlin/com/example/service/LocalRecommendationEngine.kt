@@ -29,19 +29,26 @@ class LocalRecommendationEngine {
             destination.deleted != true &&
                 normalize(destination.country) !in excludedCountries &&
                 excludedPreferences.none { containsTerm(text, it) } &&
-                (criteria.minimumAverageCost == null || destination.averageCost?.let { it >= criteria.minimumAverageCost } == true) &&
                 (!criteria.accessibilityRequired || accessibilityTerms.any { containsTerm(text, it) }) &&
                 (!criteria.travelingWithPets || petTerms.any { containsTerm(text, it) })
         }
+        val budgetScope = TravelQueryParser.parseBudget(query)?.scope
         val augmentedQuery = buildList {
             add(query)
             addAll(criteria.preferences)
+            criteria.startDate?.let { add(TravelQueryParser.monthName(it.monthValue)) }
+            criteria.minimumAverageCost?.takeIf { criteria.currency == "EUR" }?.let { add("desde $it euros") }
             criteria.maximumAverageCost?.takeIf { criteria.currency == "EUR" }?.let { add("hasta $it") }
         }.joinToString(" ").trim()
         val result = recommendInternal(augmentedQuery, candidates)
         val criteriaLabels = buildList {
             criteria.minimumAverageCost?.let { add("Coste medio mínimo: ${formatCost(it)} ${criteria.currency}") }
             criteria.maximumAverageCost?.let { add("Coste medio máximo: ${formatCost(it)} ${criteria.currency}") }
+            if (budgetScope != null && budgetScope != BudgetScope.UNKNOWN &&
+                (criteria.maximumAverageCost != null || criteria.minimumAverageCost != null)
+            ) {
+                add("Ámbito del presupuesto: ${budgetScope.label}")
+            }
             criteria.excludedCountries.forEach { add("País excluido: $it") }
             criteria.excludedPreferences.forEach { add("Preferencia excluida: $it") }
             if (criteria.accessibilityRequired) add("Accesibilidad requerida")
@@ -95,32 +102,19 @@ class LocalRecommendationEngine {
             countryMatches && continentMatches
         }
 
-        if (geographicallyValid.isEmpty() && (intent.countries.isNotEmpty() || intent.continents.isNotEmpty())) {
-            return RecommendationSearchResponse(
-                destinations = emptyList(),
-                explanation = "El catálogo no contiene destinos que coincidan con la ubicación solicitada. Prueba con otro país o continente.",
-                detectedFilters = intent.labels,
-                limitations = intent.limitations,
-            )
-        }
-
-        val thresholds = costThresholds(geographicallyValid)
-        var scored = geographicallyValid.map { score(it, intent, thresholds) }.filter { it.score > 0 }
+        val geographyRequested = intent.countries.isNotEmpty() || intent.continents.isNotEmpty()
+        val candidatePool = geographicallyValid.ifEmpty { activeDestinations }
+        val geographyFallback = geographyRequested && geographicallyValid.isEmpty()
+        val thresholds = costThresholds(candidatePool)
+        var scored = candidatePool.map { score(it, intent, thresholds) }
 
         if (intent.facets.isNotEmpty() && scored.any { it.facetMatches > 0 }) {
             val bestCoverage = scored.maxOf { it.facetMatches }
             scored = scored.filter { it.facetMatches == bestCoverage }
         }
         if (intent.maximumCost != null) {
-            scored = scored.filter { it.budgetMatches }
-            if (scored.isEmpty()) {
-                return RecommendationSearchResponse(
-                    destinations = emptyList(),
-                    explanation = "No hay destinos que combinen los criterios solicitados con el presupuesto máximo indicado. Puedes ampliar el presupuesto o quitar algún filtro.",
-                    detectedFilters = intent.labels,
-                    limitations = intent.limitations,
-                )
-            }
+            val withinBudget = scored.filter { it.budgetMatches }
+            if (withinBudget.isNotEmpty()) scored = withinBudget
         } else if (intent.hasBudgetFilter && scored.any { it.budgetMatches }) {
             scored = scored.filter { it.budgetMatches }
         }
@@ -139,6 +133,7 @@ class LocalRecommendationEngine {
             compareByDescending<ScoredDestination> { it.completeMatch }
                 .thenByDescending { it.coveredDimensions }
                 .thenByDescending { it.score }
+                .thenBy { it.budgetDeviation }
                 .thenBy { normalize(it.destination.name) }
         ).take(5)
 
@@ -161,10 +156,18 @@ class LocalRecommendationEngine {
         return RecommendationSearchResponse(
             destinations = selected.map { it.destination },
             explanation = explanation,
-            mode = RecommendationMode.DEMO,
+            mode = RecommendationMode.AI,
             detectedFilters = intent.labels,
             reasonsByDestination = selected.associate { keyFor(it.destination) to it.reason },
-            limitations = intent.limitations,
+            limitations = buildList {
+                addAll(intent.limitations)
+                if (geographyFallback) {
+                    add("No hay destinos en la ubicación solicitada; se muestran alternativas del catálogo y cada una indica esta diferencia.")
+                }
+                if (intent.hasBudgetFilter && selected.none { it.budgetMatches }) {
+                    add("Ningún destino coincide con el presupuesto indicado; las alternativas explican la diferencia.")
+                }
+            },
         )
     }
 
@@ -194,43 +197,52 @@ class LocalRecommendationEngine {
 
     private fun inferCriteria(query: String): TravelRecommendationCriteria {
         val normalized = normalize(query)
-        val maximumCost = Regex(
-            "(?:menos de|hasta|no mas de|maximo(?: de)?|presupuesto(?: maximo)?(?: de)?)\\s*(\\d{1,6}(?:[.,]\\d{1,2})?)"
-        ).find(normalized)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+        val budget = TravelQueryParser.parseBudget(query)
+        val dates = TravelQueryParser.parseExactDates(query)
         val excludedPreferences = buildSet {
-            (facetTerms.values + activityTerms.values).forEach { relatedTerms ->
+            (facetTerms.values + activityTerms.values + travelerTerms.values).forEach { relatedTerms ->
                 if (relatedTerms.any { term ->
-                        containsTerm(normalized, "sin $term") ||
-                            containsTerm(normalized, "evitar $term") ||
-                            containsTerm(normalized, "no quiero $term")
+                        listOf("sin", "evitar", "no quiero", "no me interesa", "without", "avoid").any { prefix ->
+                            containsTerm(normalized, "$prefix $term")
+                        }
                     }
                 ) {
                     addAll(relatedTerms)
                 }
             }
         }.toList()
-        val dates = Regex("\\b\\d{4}-\\d{2}-\\d{2}\\b").findAll(query)
-            .mapNotNull { runCatching { java.time.LocalDate.parse(it.value) }.getOrNull() }
-            .take(2)
-            .toList()
-        val accessibilityRequired = listOf("accesible", "accesibilidad", "movilidad reducida", "silla de ruedas")
-            .any { containsTerm(normalized, it) }
-        val travelingWithPets = listOf("con mascota", "con mascotas", "pet friendly", "viajo con perro", "viajo con gato")
-            .any { containsTerm(normalized, it) }
-        val currency = when {
-            "usd" in normalized || "dolar" in normalized || '$' in query -> "USD"
-            "gbp" in normalized || "libra" in normalized -> "GBP"
-            else -> "EUR"
-        }
+        val accessibilityRequired = accessibilityTerms.any { containsTerm(normalized, it) }
+        val travelingWithPets = petTerms.any { containsTerm(normalized, it) }
         return TravelRecommendationCriteria(
-            maximumAverageCost = maximumCost,
-            currency = currency,
-            startDate = dates.getOrNull(0).takeIf { dates.size == 2 },
-            endDate = dates.getOrNull(1).takeIf { dates.size == 2 },
+            minimumAverageCost = budget?.minimum,
+            maximumAverageCost = budget?.maximum,
+            currency = budget?.currency ?: "EUR",
+            startDate = dates?.start,
+            endDate = dates?.end,
             excludedPreferences = excludedPreferences,
             accessibilityRequired = accessibilityRequired,
             travelingWithPets = travelingWithPets,
         )
+    }
+
+    fun explain(
+        destination: Destination,
+        query: String,
+        catalog: List<Destination>,
+    ): String {
+        val criteria = inferCriteria(query)
+        val enrichedQuery = buildList {
+            add(query)
+            criteria.startDate?.let { add(TravelQueryParser.monthName(it.monthValue)) }
+        }.joinToString(" ").trim()
+        val activeCatalog = catalog.filter { it.deleted != true }
+        val intent = analyze(enrichedQuery, activeCatalog.ifEmpty { listOf(destination) })
+        val scored = score(destination, intent, costThresholds(activeCatalog.ifEmpty { listOf(destination) }))
+        val reason = scored.reason.ifBlank { "coincide con datos verificados del catálogo" }
+        val costFact = destination.averageCost?.takeIf { !reason.contains("coste", ignoreCase = true) }?.let {
+            " Coste medio orientativo del catálogo: ${formatCost(it)} EUR."
+        }.orEmpty()
+        return reason.replaceFirstChar(Char::uppercase) + costFact
     }
 
     private fun mergeCriteria(
@@ -297,11 +309,12 @@ class LocalRecommendationEngine {
         }.toMutableSet()
         if (detectedAge != null && detectedAge < 30) travelerTypes += TravelerType.YOUNG
 
-        val duration = Regex("(\\d{1,2})\\s*(dias?|semanas?)").find(normalizedQuery)?.value
-        val maximumCost = Regex("(?:menos de|hasta|no mas de|maximo(?: de)?|presupuesto(?: maximo)?(?: de)?)\\s*(\\d{1,6}(?:[.,]\\d{1,2})?)")
-            .find(normalizedQuery)?.groupValues?.get(1)?.toDoubleOrNull()
+        val duration = Regex("(\\d{1,2})\\s*(dias?|semanas?|days?|weeks?)").find(normalizedQuery)?.value
+        val parsedBudget = TravelQueryParser.parseBudget(query)
+        val maximumCost = parsedBudget?.maximum?.takeIf { parsedBudget.currency == "EUR" }
+        val minimumCost = parsedBudget?.minimum?.takeIf { parsedBudget.currency == "EUR" }
         val budget = when {
-            maximumCost != null -> Budget.MAXIMUM
+            maximumCost != null || minimumCost != null -> Budget.MAXIMUM
             economicTerms.any { containsTerm(normalizedQuery, it) } -> Budget.ECONOMIC
             highBudgetTerms.any { containsTerm(normalizedQuery, it) } -> Budget.HIGH
             mediumBudgetTerms.any { containsTerm(normalizedQuery, it) } -> Budget.MEDIUM
@@ -319,7 +332,11 @@ class LocalRecommendationEngine {
         continents.forEach { labels += "Continente: ${it.label}" }
         facets.forEach { labels += "Preferencia: ${it.label}" }
         budget?.let {
-            labels += if (maximumCost != null) "Presupuesto máximo: ${maximumCost.toInt()}" else "Presupuesto: ${it.label}"
+            labels += when {
+                maximumCost != null -> "Presupuesto máximo: ${maximumCost.toInt()}"
+                minimumCost != null -> "Presupuesto mínimo: ${minimumCost.toInt()}"
+                else -> "Presupuesto: ${it.label}"
+            }
         }
         seasons.forEach { labels += "Estación: ${it.label}" }
         travelerTypes.forEach { labels += "Viajero: ${it.label}" }
@@ -342,6 +359,7 @@ class LocalRecommendationEngine {
             facets = facets,
             budget = budget,
             maximumCost = maximumCost,
+            minimumCost = minimumCost,
             seasons = seasons,
             travelerTypes = travelerTypes,
             activities = activities,
@@ -355,16 +373,24 @@ class LocalRecommendationEngine {
         var score = 0
         var coveredDimensions = 0
         val reasons = mutableListOf<String>()
+        val metRequirements = mutableListOf<String>()
+        val unmetRequirements = mutableListOf<String>()
 
         if (intent.countries.isNotEmpty() && profile.country in intent.countries) {
             score += 100
             coveredDimensions++
             reasons += "está en ${destination.country}"
+            metRequirements += "ubicación en ${destination.country}"
+        } else if (intent.countries.isNotEmpty()) {
+            unmetRequirements += "no está en el país solicitado"
         }
         if (intent.continents.isNotEmpty() && profile.continents.any { it in intent.continents }) {
             score += 60
             coveredDimensions++
             reasons += "pertenece a ${profile.continents.first { it in intent.continents }.label}"
+            metRequirements += "ubicación en ${profile.continents.first { it in intent.continents }.label}"
+        } else if (intent.continents.isNotEmpty()) {
+            unmetRequirements += "no está en el continente solicitado"
         }
 
         val matchedFacets = intent.facets.filter { it in profile.facets }
@@ -372,13 +398,23 @@ class LocalRecommendationEngine {
             score += matchedFacets.size * 25
             coveredDimensions++
             reasons += "el catálogo menciona ${matchedFacets.joinToString { it.label }}"
+            metRequirements += matchedFacets.map { "preferencia ${it.label}" }
         }
+        (intent.facets - matchedFacets.toSet()).forEach { unmetRequirements += "sin evidencia de ${it.label}" }
 
         val budgetMatches = budgetMatches(destination.averageCost, intent, thresholds)
         if (budgetMatches) {
             score += 20
             coveredDimensions++
             reasons += "su coste medio registrado (${formatCost(destination.averageCost)}) encaja con el presupuesto"
+            metRequirements += "presupuesto compatible"
+        } else if (intent.hasBudgetFilter) {
+            unmetRequirements += when {
+                destination.averageCost == null -> "coste medio no disponible"
+                intent.maximumCost != null -> "coste medio ${formatCost(destination.averageCost)} EUR superior al máximo ${formatCost(intent.maximumCost)} EUR"
+                intent.minimumCost != null -> "coste medio ${formatCost(destination.averageCost)} EUR inferior al mínimo ${formatCost(intent.minimumCost)} EUR"
+                else -> "coste medio fuera del rango solicitado"
+            }
         }
 
         val seasonMatches = intent.seasons.any { it in profile.seasons }
@@ -386,6 +422,9 @@ class LocalRecommendationEngine {
             score += 12
             coveredDimensions++
             reasons += "hay evidencia en el catálogo compatible con ${intent.seasons.first { it in profile.seasons }.label}"
+            metRequirements += "temporada ${intent.seasons.first { it in profile.seasons }.label}"
+        } else if (intent.seasons.isNotEmpty()) {
+            unmetRequirements += "sin evidencia para ${intent.seasons.joinToString { it.label }}"
         }
 
         val travelerMatches = intent.travelerTypes.any { it in profile.travelerTypes }
@@ -393,6 +432,9 @@ class LocalRecommendationEngine {
             score += 8
             coveredDimensions++
             reasons += "incluye opciones afines a ${intent.travelerTypes.first { it in profile.travelerTypes }.label}"
+            metRequirements += "perfil ${intent.travelerTypes.first { it in profile.travelerTypes }.label}"
+        } else if (intent.travelerTypes.isNotEmpty()) {
+            unmetRequirements += "sin evidencia específica para ${intent.travelerTypes.joinToString { it.label }}"
         }
 
         val matchedActivities = intent.activities.filter { it in profile.activities }
@@ -400,7 +442,9 @@ class LocalRecommendationEngine {
             score += matchedActivities.size * 10
             coveredDimensions++
             reasons += "ofrece ${matchedActivities.joinToString { it.label }} según su descripción"
+            metRequirements += matchedActivities.map { "interés ${it.label}" }
         }
+        (intent.activities - matchedActivities.toSet()).forEach { unmetRequirements += "sin evidencia de ${it.label}" }
 
         val textMatches = significantWords(intent.normalizedQuery).count { containsTerm(profile.text, it) }.coerceAtMost(3)
         if (textMatches > 0) {
@@ -409,6 +453,8 @@ class LocalRecommendationEngine {
         }
 
         val supportedChecks = listOfNotNull(
+            intent.countries.takeIf { it.isNotEmpty() }?.let { profile.country in it },
+            intent.continents.takeIf { it.isNotEmpty() }?.let { requested -> profile.continents.any { it in requested } },
             intent.facets.takeIf { it.isNotEmpty() }?.let { matchedFacets.size == it.size },
             true.takeIf { intent.hasBudgetFilter }?.let { budgetMatches },
             intent.seasons.takeIf { it.isNotEmpty() }?.let { seasons -> seasons.any { it in profile.seasons } },
@@ -416,10 +462,10 @@ class LocalRecommendationEngine {
             intent.activities.takeIf { it.isNotEmpty() }?.let { activities -> matchedActivities.size == activities.size },
         )
         val completeMatch = supportedChecks.isNotEmpty() && supportedChecks.all { it }
-        val reason = if (reasons.isEmpty()) {
-            "coincide con términos presentes en los datos del destino"
-        } else {
-            reasons.joinToString(prefix = "Se recomienda porque ", separator = "; ", postfix = ".")
+        val reason = buildString {
+            if (metRequirements.isNotEmpty()) append("Cumple: ${metRequirements.distinct().joinToString(", ")}.")
+            else append("Es una alternativa existente del catálogo.")
+            if (unmetRequirements.isNotEmpty()) append(" No cumple o no puede verificarse: ${unmetRequirements.distinct().joinToString(", ")}.")
         }
 
         return ScoredDestination(
@@ -433,6 +479,12 @@ class LocalRecommendationEngine {
             travelerMatches = travelerMatches,
             completeMatch = completeMatch,
             reason = reason,
+            budgetDeviation = when {
+                destination.averageCost == null -> Double.MAX_VALUE
+                intent.maximumCost != null -> (destination.averageCost!! - intent.maximumCost).coerceAtLeast(0.0)
+                intent.minimumCost != null -> (intent.minimumCost - destination.averageCost!!).coerceAtLeast(0.0)
+                else -> 0.0
+            },
         )
     }
 
@@ -465,6 +517,7 @@ class LocalRecommendationEngine {
     private fun budgetMatches(cost: Double?, intent: QueryIntent, thresholds: CostThresholds): Boolean {
         if (!intent.hasBudgetFilter || cost == null) return false
         intent.maximumCost?.let { return cost <= it }
+        intent.minimumCost?.let { return cost >= it }
         return when (intent.budget) {
             Budget.ECONOMIC -> thresholds.low != null && cost <= thresholds.low
             Budget.MEDIUM -> thresholds.low != null && thresholds.high != null && cost > thresholds.low && cost < thresholds.high
@@ -516,6 +569,7 @@ class LocalRecommendationEngine {
         val facets: Set<Facet>,
         val budget: Budget?,
         val maximumCost: Double?,
+        val minimumCost: Double?,
         val seasons: Set<Season>,
         val travelerTypes: Set<TravelerType>,
         val activities: Set<Activity>,
@@ -546,6 +600,7 @@ class LocalRecommendationEngine {
         val travelerMatches: Boolean,
         val completeMatch: Boolean,
         val reason: String,
+        val budgetDeviation: Double,
     )
 
     private data class CostThresholds(val low: Double?, val high: Double?)
@@ -558,54 +613,60 @@ class LocalRecommendationEngine {
     private enum class Activity(val label: String) { CULTURE("cultura"), HISTORY("historia"), MUSEUMS("museos"), NIGHTLIFE("vida nocturna"), ADVENTURE("aventura"), HIKING("senderismo"), SURF("surf"), RELAX("relax") }
 
     private val facetTerms = mapOf(
-        Facet.BEACH to setOf("playa", "playas", "costa", "costero", "costera", "mar", "oceano", "isla", "calas", "litoral"),
-        Facet.MOUNTAIN to setOf("montana", "montanas", "sierra", "alpes", "andes", "volcan", "volcanes", "esqui", "ski"),
-        Facet.CITY to setOf("ciudad", "urbano", "urbana", "metropoli", "capital", "arquitectura"),
-        Facet.NATURE to setOf("naturaleza", "natural", "parque", "bosque", "selva", "safari", "fiordo", "cascada", "lago", "aurora", "paisaje"),
-        Facet.GASTRONOMY to setOf("gastronomia", "gastronomico", "gastronomica", "comida", "cocina", "tapas", "vino", "cafe", "mercado", "culinario", "culinaria"),
-        Facet.ROMANTIC to setOf("romantico", "romantica", "romance", "pareja", "luna de miel", "amor"),
+        Facet.BEACH to setOf("playa", "playas", "costa", "costero", "costera", "mar", "oceano", "isla", "calas", "litoral", "beach", "coast", "sea", "island"),
+        Facet.MOUNTAIN to setOf("montana", "montanas", "sierra", "alpes", "andes", "volcan", "volcanes", "esqui", "ski", "mountain", "mountains"),
+        Facet.CITY to setOf("ciudad", "urbano", "urbana", "metropoli", "capital", "arquitectura", "city", "urban"),
+        Facet.NATURE to setOf("naturaleza", "natural", "parque", "bosque", "selva", "safari", "fiordo", "cascada", "lago", "aurora", "paisaje", "nature", "forest", "lake", "waterfall"),
+        Facet.GASTRONOMY to setOf("gastronomia", "gastronomico", "gastronomica", "comida", "cocina", "tapas", "vino", "cafe", "mercado", "culinario", "culinaria", "food", "cuisine", "wine", "gastronomy"),
+        Facet.ROMANTIC to setOf("romantico", "romantica", "romance", "pareja", "luna de miel", "amor", "romantic", "honeymoon"),
     )
     private val seasonTerms = mapOf(
-        Season.SUMMER to setOf("verano", "estival"),
-        Season.WINTER to setOf("invierno", "invernal"),
-        Season.SPRING to setOf("primavera"),
-        Season.AUTUMN to setOf("otono"),
+        Season.SUMMER to setOf("verano", "estival", "junio", "julio", "agosto", "summer", "june", "july", "august"),
+        Season.WINTER to setOf("invierno", "invernal", "diciembre", "enero", "febrero", "winter", "december", "january", "february"),
+        Season.SPRING to setOf("primavera", "marzo", "abril", "mayo", "spring", "march", "april", "may"),
+        Season.AUTUMN to setOf("otono", "septiembre", "octubre", "noviembre", "autumn", "fall", "september", "october", "november"),
     )
     private val seasonEvidence = mapOf(
-        Season.SUMMER to facetTerms.getValue(Facet.BEACH) + setOf("soleado", "soleada", "verano"),
-        Season.WINTER to setOf("nieve", "nevado", "nevada", "esqui", "ski", "aurora", "invierno"),
-        Season.SPRING to setOf("flores", "floral", "jardin", "jardines", "primavera"),
-        Season.AUTUMN to setOf("otono", "bosque", "vino", "vinedo", "vinedos"),
+        Season.SUMMER to facetTerms.getValue(Facet.BEACH) + setOf("soleado", "soleada", "verano", "summer"),
+        Season.WINTER to setOf("nieve", "nevado", "nevada", "esqui", "ski", "aurora", "invierno", "winter", "snow"),
+        Season.SPRING to setOf("flores", "floral", "jardin", "jardines", "primavera", "spring", "blossom"),
+        Season.AUTUMN to setOf("otono", "bosque", "vino", "vinedo", "vinedos", "autumn", "fall"),
     )
     private val travelerTerms = mapOf(
-        TravelerType.YOUNG to setOf("joven", "jovenes", "universitario", "universitarios"),
-        TravelerType.COUPLE to setOf("pareja", "parejas", "luna de miel", "romantico", "romantica"),
-        TravelerType.FAMILY to setOf("familia", "familiar", "ninos", "ninas"),
-        TravelerType.SENIOR to setOf("senior", "jubilado", "jubilados", "mayores"),
-        TravelerType.SOLO to setOf("solo", "sola", "solitario", "solitaria"),
+        TravelerType.YOUNG to setOf("joven", "jovenes", "universitario", "universitarios", "young", "students"),
+        TravelerType.COUPLE to setOf("pareja", "parejas", "luna de miel", "romantico", "romantica", "couple", "couples"),
+        TravelerType.FAMILY to setOf("familia", "familiar", "ninos", "ninas", "family", "kids", "children"),
+        TravelerType.SENIOR to setOf("senior", "jubilado", "jubilados", "mayores", "retired"),
+        TravelerType.SOLO to setOf("viajo solo", "viajo sola", "solitario", "solitaria", "solo traveler", "solo trip"),
     )
     private val travelerEvidence = mapOf(
-        TravelerType.YOUNG to setOf("vida nocturna", "aventura", "surf", "festival"),
+        TravelerType.YOUNG to setOf("vida nocturna", "aventura", "surf", "festival", "nightlife", "adventure"),
         TravelerType.COUPLE to facetTerms.getValue(Facet.ROMANTIC),
-        TravelerType.FAMILY to setOf("familiar", "familia", "ninos", "parque tematico"),
-        TravelerType.SENIOR to setOf("accesible", "tranquilo", "tranquila"),
-        TravelerType.SOLO to setOf("seguro", "segura", "mochilero", "mochilera"),
+        TravelerType.FAMILY to setOf("familiar", "familia", "ninos", "parque tematico", "family", "theme park"),
+        TravelerType.SENIOR to setOf("accesible", "tranquilo", "tranquila", "accessible", "quiet"),
+        TravelerType.SOLO to setOf("seguro", "segura", "mochilero", "mochilera", "safe", "backpacker"),
     )
     private val activityTerms = mapOf(
-        Activity.CULTURE to setOf("cultura", "cultural", "arte", "tradicion", "tradiciones"),
-        Activity.HISTORY to setOf("historia", "historico", "historica", "ruinas", "monumento", "monumentos"),
-        Activity.MUSEUMS to setOf("museo", "museos", "galeria", "galerias"),
-        Activity.NIGHTLIFE to setOf("vida nocturna", "fiesta", "discoteca", "bares"),
-        Activity.ADVENTURE to setOf("aventura", "rafting", "escalada", "buceo"),
-        Activity.HIKING to setOf("senderismo", "rutas", "trekking"),
-        Activity.SURF to setOf("surf", "surfear"),
-        Activity.RELAX to setOf("relax", "descanso", "tranquilo", "tranquila", "spa"),
+        Activity.CULTURE to setOf("cultura", "cultural", "arte", "tradicion", "tradiciones", "culture", "art"),
+        Activity.HISTORY to setOf("historia", "historico", "historica", "ruinas", "monumento", "monumentos", "history", "historic", "ruins"),
+        Activity.MUSEUMS to setOf("museo", "museos", "galeria", "galerias", "museum", "museums", "gallery"),
+        Activity.NIGHTLIFE to setOf("vida nocturna", "fiesta", "discoteca", "bares", "nightlife", "party", "bars"),
+        Activity.ADVENTURE to setOf("aventura", "rafting", "escalada", "buceo", "adventure", "diving", "climbing"),
+        Activity.HIKING to setOf("senderismo", "rutas", "trekking", "hiking", "trails"),
+        Activity.SURF to setOf("surf", "surfear", "surfing"),
+        Activity.RELAX to setOf("relax", "descanso", "tranquilo", "tranquila", "spa", "relaxation", "quiet"),
     )
-    private val economicTerms = setOf("barato", "barata", "baratos", "baratas", "economico", "economica", "buen precio", "poco presupuesto", "low cost")
-    private val mediumBudgetTerms = setOf("presupuesto medio", "precio medio", "moderado", "moderada")
-    private val highBudgetTerms = setOf("presupuesto alto", "alto presupuesto", "lujo", "premium", "sin limite")
-    private val accessibilityTerms = setOf("accesible", "accesibilidad", "movilidad reducida", "silla de ruedas")
-    private val petTerms = setOf("mascotas", "admite mascotas", "pet friendly")
+    private val economicTerms = setOf(
+        "barato", "barata", "baratos", "baratas", "economico", "economica", "buen precio",
+        "poco presupuesto", "low cost", "cheap", "budget", "affordable",
+    )
+    private val mediumBudgetTerms = setOf("presupuesto medio", "precio medio", "moderado", "moderada", "mid range", "moderate")
+    private val highBudgetTerms = setOf("presupuesto alto", "alto presupuesto", "lujo", "premium", "sin limite", "luxury", "high end")
+    private val accessibilityTerms = setOf(
+        "accesible", "accesibilidad", "movilidad reducida", "silla de ruedas",
+        "wheelchair", "accessible", "reduced mobility",
+    )
+    private val petTerms = setOf("mascotas", "admite mascotas", "pet friendly", "viajo con perro", "viajo con gato", "pets allowed")
     private val continentAliases = mapOf(
         "europa" to Continent.EUROPE,
         "europeo" to Continent.EUROPE,

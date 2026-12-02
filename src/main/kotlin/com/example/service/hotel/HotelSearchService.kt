@@ -21,6 +21,14 @@ class HotelSearchService(
     private val logger = LoggerFactory.getLogger(javaClass)
 
     fun search(request: HotelSearchRequest): HotelSearchResponse {
+        return searchInternal(request, allowDemo = true) ?: error("A DEMO hotel provider is required")
+    }
+
+    fun searchLive(request: HotelSearchRequest): HotelSearchResponse? {
+        return searchInternal(request, allowDemo = false)
+    }
+
+    private fun searchInternal(request: HotelSearchRequest, allowDemo: Boolean): HotelSearchResponse? {
         val normalized = validate(request)
         val destination = destinationRepository.findById(normalized.destinationId)
             .filter { it.deleted != true }
@@ -36,8 +44,8 @@ class HotelSearchService(
                 try {
                     provider.search(normalized, destination).also { successfulProviders++ }
                 } catch (exception: Exception) {
-                        failedProviders += provider.code
-                        logger.warn("Hotel provider {} failed: {}", provider.code, exception.message)
+                    failedProviders += provider.code
+                    logger.warn("Hotel provider {} failed: {}", provider.code, exception.message)
                     emptyList()
                 }
             }
@@ -56,8 +64,18 @@ class HotelSearchService(
                 )
             }
 
+            if (!allowDemo) {
+                return HotelSearchResponse(
+                    mode = HotelSearchMode.PARTIAL,
+                    hotels = emptyList(),
+                    limitations = listOf("Los proveedores en vivo no respondieron correctamente para estas fechas."),
+                    unavailableProviders = failedProviders,
+                )
+            }
             return demoResponse(normalized, destination, failedProviders)
         }
+
+        if (!allowDemo) return null
 
         return demoResponse(
             normalized,

@@ -29,7 +29,14 @@
           <v-icon icon="mdi-magnify" />
         </template>
       </v-text-field>
-<v-btn type="submit"color="primary"size="large"rounded="lg":loading="loading":disabled="!query?.trim() || loading">
+      <v-btn
+        type="submit"
+        color="primary"
+        size="large"
+        rounded="lg"
+        :loading="loading"
+        :disabled="!query?.trim() || loading"
+      >
         <v-icon icon="mdi-tune-variant" class="me-1" />
         Buscar recomendaciones
       </v-btn>
@@ -48,7 +55,7 @@
       </div>
     </div>
 
-    <v-alert v-else-if="error" type="error" class="mb-5" rounded="lg">
+    <v-alert v-else-if="hasSearched && error && query?.trim()" type="error" class="mb-5" rounded="lg">
       <div class="d-flex flex-wrap align-center justify-space-between ga-3"><span>{{ error }}</span><v-btn variant="outlined" @click="performSearch(query)">Reintentar</v-btn></div>
     </v-alert>
 
@@ -165,8 +172,12 @@ watch(
   { immediate: true },
 );
 
+watch(query, (value) => {
+  if (!value?.trim()) resetSearchState();
+});
+
 const submitSearch = async () => {
-  const normalizedQuery = query.value.trim();
+  const normalizedQuery = query.value?.trim() ?? '';
   if (route.query.q === normalizedQuery || (!route.query.q && !normalizedQuery)) {
     await performSearch(normalizedQuery);
     return;
@@ -177,18 +188,8 @@ const submitSearch = async () => {
 async function performSearch(searchQuery: string) {
   const requestId = ++requestSequence;
 
-  if (!searchQuery.trim()) {
-    loading.value = false;
-    hasSearched.value = false;
-    error.value = null;
-    explanation.value = '';
-    results.value = [];
-    hotelResults.value = [];
-    detectedFilters.value = [];
-    reasonsByDestination.value = {};
-    reasonsByHotel.value = {};
-    limitations.value = [];
-    comparison.value = undefined;
+  if (!searchQuery?.trim()) {
+    resetSearchState();
     return;
   }
 
@@ -219,6 +220,21 @@ async function performSearch(searchQuery: string) {
   } finally {
     if (requestId === requestSequence) loading.value = false;
   }
+}
+
+function resetSearchState() {
+  requestSequence++;
+  loading.value = false;
+  hasSearched.value = false;
+  error.value = null;
+  explanation.value = '';
+  results.value = [];
+  hotelResults.value = [];
+  detectedFilters.value = [];
+  reasonsByDestination.value = {};
+  reasonsByHotel.value = {};
+  limitations.value = [];
+  comparison.value = undefined;
 }
 
 function applyResponse(response: RecommendationSearchResponse) {

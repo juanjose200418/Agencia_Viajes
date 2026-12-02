@@ -21,4 +21,7 @@ interface DestinationRepository : JpaRepository<Destination, Long>, JpaSpecifica
 
     @Query("select distinct d.location from Destination d where d.deleted = false and d.location is not null order by d.location")
     fun findDistinctLocations(): List<String>
+
+    @Query("select d.id from Destination d where d.deleted = false")
+    fun findActiveIds(): List<Long>
 }

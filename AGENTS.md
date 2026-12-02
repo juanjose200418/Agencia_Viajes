@@ -20,7 +20,7 @@
 - Required runtime env is documented in `.env.example`: `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `JWT_SECRET`, `OPENAI_API_KEY`, `CORS_ALLOWED_ORIGINS`, `FILE_STORAGE_PATH`, `FILE_STORAGE_MAX_IMAGE_SIZE_BYTES`.
 - Dev JPA uses `ddl-auto: update`; prod profile uses `ddl-auto: validate`. There is no Flyway/Liquibase setup, so schema changes need explicit SQL/migration planning for production.
 - Uploaded images are served from `/storage/**`; storage location comes from `FILE_STORAGE_PATH`.
-- OpenAI integration must degrade gracefully; search/recommendation code has local fallback behavior and should not require a valid key for core app use.
+- The intelligent search requires OpenAI and MCP; it must only recommend active PostgreSQL catalog records validated against MCP evidence.
 
 ## Security Rules That Matter
 - Real roles are exactly `USER`, `ADMIN`, `SUPER_ADMIN`.

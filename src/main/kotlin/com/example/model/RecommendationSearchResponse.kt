@@ -5,7 +5,6 @@ import com.example.model.hotel.HotelSearchMode
 
 enum class RecommendationMode {
     AI,
-    DEMO,
 }
 
 enum class SearchIntent { DESTINATIONS, HOTELS, MIXED, COMPARISON }
@@ -19,7 +18,7 @@ data class TravelComparison(
 data class RecommendationSearchResponse(
     val destinations: List<Destination>,
     val explanation: String,
-    val mode: RecommendationMode = RecommendationMode.DEMO,
+    val mode: RecommendationMode = RecommendationMode.AI,
     val detectedFilters: List<String> = emptyList(),
     val reasonsByDestination: Map<String, String> = emptyMap(),
     val limitations: List<String> = emptyList(),

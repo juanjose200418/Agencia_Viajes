@@ -25,6 +25,15 @@ class HotelService(
         return hotelRepository.findAllByDeleted(false).map { withImageFallback(it) }
     }
 
+    fun getAllCatalogRecords(): List<Hotel> {
+        return hotelRepository.findAllActive()
+    }
+
+    fun getActiveCatalogById(id: Long): Hotel? {
+        return hotelRepository.findById(id).orElse(null)
+            ?.takeIf { it.deleted != true }
+    }
+
     fun getPage(page: Int, size: Int): Page<Hotel> {
         return hotelRepository.findAllByDeleted(
             false,

@@ -33,7 +33,7 @@ class LocalRecommendationEngineTest {
     fun `cheap beaches in Europe keep compatible European coastal destinations`() {
         val response = engine.recommend("Quiero playas baratas en Europa", catalog)
 
-        assertThat(response.mode).isEqualTo(RecommendationMode.DEMO)
+        assertThat(response.mode).isEqualTo(RecommendationMode.AI)
         assertThat(names(response)).containsExactly("Barcelona")
         assertThat(names(response)).doesNotContain("Cancún", "Bali", "Dubai", "Buenos Aires")
         assertThat(response.detectedFilters).contains("Continente: Europa", "Preferencia: costa o playa", "Presupuesto: económico")
@@ -86,34 +86,38 @@ class LocalRecommendationEngineTest {
     }
 
     @Test
-    fun `missing geography returns a clear empty result instead of invented destinations`() {
+    fun `missing geography returns catalog alternatives with explicit mismatch`() {
         val response = engine.recommend("Quiero playas en Nueva Zelanda", catalog)
 
-        assertThat(response.destinations).isEmpty()
-        assertThat(response.explanation).contains("no contiene destinos")
+        assertThat(response.destinations).isNotEmpty
+        assertThat(response.explanation).contains("alternativas más cercanas")
+        assertThat(response.reasonsByDestination.values).allMatch { it.contains("no está") }
+        assertThat(response.limitations).anyMatch { it.contains("ubicación solicitada") }
     }
 
     @Test
-    fun `known country absent from catalog does not become a coastal keyword match`() {
+    fun `known country absent from catalog is disclosed on every alternative`() {
         val response = engine.recommend("Quiero viajar a Costa Rica", catalog)
 
-        assertThat(response.destinations).isEmpty()
+        assertThat(response.destinations).isNotEmpty
         assertThat(response.detectedFilters).contains("País: Costa Rica")
+        assertThat(response.reasonsByDestination.values).allMatch { it.contains("no está en el país solicitado") }
     }
 
     @Test
-    fun `explicit maximum budget is never exceeded`() {
+    fun `explicit maximum budget fallback reports over-budget alternatives`() {
         val response = engine.recommend("Quiero un destino costero en España hasta 100", catalog)
 
-        assertThat(response.destinations).isEmpty()
-        assertThat(response.explanation).contains("presupuesto máximo")
+        assertThat(response.destinations).extracting<Double> { it.averageCost }.containsExactly(110.0)
+        assertThat(response.reasonsByDestination.values.single()).contains("superior al máximo 100 EUR")
+        assertThat(response.limitations).anyMatch { it.contains("Ningún destino coincide") }
     }
 
     @Test
     fun `maximum budget wording with de is interpreted deterministically`() {
         val response = engine.recommend("Playa en España con presupuesto máximo de 100 euros", catalog)
 
-        assertThat(response.destinations).isEmpty()
+        assertThat(response.destinations).isNotEmpty
         assertThat(response.detectedFilters).contains("Presupuesto máximo: 100")
     }
 

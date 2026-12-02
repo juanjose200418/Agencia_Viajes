@@ -24,6 +24,14 @@ class DestinationService(
         return destinationRepository.findAllByDeleted(false).map { withImageFallback(it) }
     }
 
+    fun getAllCatalogRecords(): List<Destination> {
+        return destinationRepository.findAllByDeleted(false)
+    }
+
+    fun getActiveIds(): Set<Long> {
+        return destinationRepository.findActiveIds().toSet()
+    }
+
     fun getPage(
         page: Int,
         size: Int,
